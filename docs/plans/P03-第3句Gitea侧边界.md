@@ -5,6 +5,12 @@
 ## 现状
 ERP 侧同 request_id 只一条已实证（`f1da53e8...`，重放返回 `replayed_from_idempotency`，execute 段 1 个）。
 
+## 试过什么
+
+- 2026-11-22 ERP 侧同 request_id 只一条已实证（`f1da53e8...`，重放返回 `replayed_from_idempotency`，execute 段 1 个），对方系统里只有一条。
+- 2026-11-22 Gitea 侧按业务键的读取口尚未接；无 token 时无法真查证。
+- 2026-11-29 结论：**尚未在 Gitea 侧做按业务键的独立核对**；随 P02 的 token 到位后一并补。
+
 ## 卡在哪
 Gitea 侧按业务键的读取口仍缺失。
 

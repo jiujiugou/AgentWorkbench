@@ -1,0 +1,113 @@
+# 动作闸（链外：一次副作用）
+# 字段含义见 docs/TOML模板.md；这里只存关系、证据与带 expect 的事实。
+
+[[documents]]
+path = "docs/core/动作闸.md"
+watch = [
+  "src/Core/Actions/AgentWorkbench.ActionGateway/**",
+  "src/Core/Ports/Action*.cs",                                          # 请求/结果/拒绝码/身份与来源端口的形状
+  "src/Core/Tools/AgentWorkbench.Tools.Builtin/ProposeActionTool.cs",    # §3.1 填单工具的三条边界
+  "src/Core/Tools/AgentWorkbench.Tools.Builtin/ActionRequestId.cs",      # §2.4 请求号派生规则
+  "src/Host/AgentWorkbench.Webapi/Actions/**",                           # 身份与输入来源只由宿主提供
+]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
+symbols = ["ActionRunService", "SubmitDeferredAsync", "ApproveAsync", "RejectAsync"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Actions/AgentWorkbench.ActionGateway/FailClosedActionGateway.cs"
+symbols = ["FailClosedActionGateway", "SubmitAsync", "TraceAsync"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Actions/AgentWorkbench.ActionGateway/DefaultDenyComponents.cs"
+symbols = ["FailClosedDefaults", "AnyActionSpecRegistry", "UnavailableTraceSink"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Actions/AgentWorkbench.ActionGateway/InMemoryActionRunStore.cs"
+symbols = ["TryClaimIdempotencyAsync", "SuspendAsync", "ResumeAsync"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Actions/AgentWorkbench.ActionGateway/PendingRequestCodec.cs"
+symbols = ["PendingRequestCodec", "TryDecode"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Tools/AgentWorkbench.Tools.Builtin/ActionRequestId.cs"
+symbols = ["ActionRequestId", "Derive", "Canonicalize"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Tools/AgentWorkbench.Tools.Builtin/ProposeActionTool.cs"
+symbols = ["ProposeActionTool", "ProposeAsync"]
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionRunSuccessTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutReconciliationTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/CapabilityDirectoryTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/DomainSwapAc01Tests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Flow/S06ContractTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Flow/S07ContractTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Flow/S08ContractTests.cs"
+
+# 变异测试查出的零覆盖读口与执行期分叉补测（不属于 S 系列）
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TraceReadPathTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ExecutionFallbackTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RunStoreReadPathTests.cs"
+
+[[documents.fact]]
+claim = "默认动作域是 ERP；换域只改这一项，底座源码不动"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Actions:ActionSet"
+expect = "ErpActionSet"
+
+[[documents.fact]]
+claim = "待办、领取表与终态默认落库，不是进程内存（跨重启的前提）"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Actions:Store"
+expect = "Sqlite"
+
+[[documents.fact]]
+claim = "第三方动作域的写通道默认关闭，读可用"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Actions:Gitea:AllowWrites"
+expect = false

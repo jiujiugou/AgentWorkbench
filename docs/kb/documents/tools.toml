@@ -37,7 +37,31 @@ path = "src/Core/Foundation/AgentWorkbench.Shared/Execution/AgentRunStop.cs"
 symbols = ["IAgentRunGuard"]
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs"
+path = "tests/AgentWorkbench.ArchitectureTests/副作用出口门禁.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolApprovalPolicyTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCatalogTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCallGuardChatClientTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/McpToolCapabilityTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/ToolCallTimeoutTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/ToolFailureClassifierTests.cs"
 
 # ── 配置口径：读 appsettings 对账，不在文档里抄一份
 [[documents.fact]]
@@ -115,16 +139,52 @@ expect = "2.4.0"
 
 # ── 测试规模：数 [Fact]/[Theory]，防止测试被删了文档还留着
 [[documents.fact]]
-claim = "S04 有 19 个测试方法"
+claim = "ToolPolicy 有 9 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs"
-expect = 19
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
+expect = 9
 
 [[documents.fact]]
-claim = "ToolCallGapTests 有 3 条"
+claim = "ToolApprovalPolicy 有 5 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCallGapTests.cs"
-expect = 3
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolApprovalPolicyTests.cs"
+expect = 5
+
+[[documents.fact]]
+claim = "ToolCatalog 有 6 个测试方法"
+check = "test-count"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCatalogTests.cs"
+expect = 6
+
+[[documents.fact]]
+claim = "ToolExecutionPipeline 有 46 个测试方法"
+check = "test-count"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
+expect = 46
+
+[[documents.fact]]
+claim = "ToolCallGuardChatClient 有 5 个测试方法"
+check = "test-count"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCallGuardChatClientTests.cs"
+expect = 5
+
+[[documents.fact]]
+claim = "McpToolCapability 有 2 个测试方法"
+check = "test-count"
+path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/McpToolCapabilityTests.cs"
+expect = 2
+
+[[documents.fact]]
+claim = "ToolCallTimeout 有 4 个测试方法"
+check = "test-count"
+path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/ToolCallTimeoutTests.cs"
+expect = 4
+
+[[documents.fact]]
+claim = "ToolFailureClassifier 有 4 个测试方法"
+check = "test-count"
+path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/ToolFailureClassifierTests.cs"
+expect = 4
 
 [[documents.fact]]
 claim = "超时归类 6 个方法"
@@ -138,8 +198,3 @@ check = "test-count"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutReconciliationTests.cs"
 expect = 2
 
-[[documents.fact]]
-claim = "调用超时 4 个方法"
-check = "test-count"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ToolCallTimeoutTests.cs"
-expect = 4

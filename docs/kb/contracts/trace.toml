@@ -1,0 +1,106 @@
+# 架构契约 · 轨迹与观测（六部件之⑥）
+#
+# 本文件只登记「这一格必须成立的承诺」。记录形状、字段清单、表结构在
+# documents/trace.toml 用 source 证据对着源码，不在这里抄。
+#
+# 五条的共同点：它们都在问「出事那一刻，能不能只靠这条记录把过程重建出来」。
+
+[[contract]]
+id = "TRACE-ONEWRITE-001"
+section = "2.3"
+document = "docs/core/轨迹与观测.md"
+statement = "成功、失败、取消、超时走同一个写出口；失败路径也留痕，且落库不跟随调用方取消令牌"
+impl_path = "src/Core/Engineering/AgentWorkbench.Observability/IExecutionTraceStore.cs"
+impl_symbols = ["IExecutionTraceWriter", "SaveAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹与观测.cs"
+cases = ["失败路径落库不跟随调用方的取消令牌", "准备阶段抛异常也留下一条轨迹", "超时中断的记录能声明自己不完整"]
+strength = "三条失败路径各一：落库用独立令牌、准备阶段异常也落、超时记录声明不完整。这是本格最关键的承诺——只记成功时，出事那次正好什么都没有"
+mutation = "把写记录改用调用方的 cancellationToken → 第一条红；catch 分支提前 return 不落库 → 第二条红；完整性恒 true → 第三条红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Harness/HarnessRunSemanticsTests.cs"
+cases = ["取消时保留已跑完的工具步并声明记录不完整", "准备阶段就被取消时仍落一条无步骤的取消轨迹"]
+strength = "真 Harness 装配下的取消路径：已跑完的步骤保留、完整性置假、无步骤也要有一条记录。与上面三条是同一承诺的两层证据（模块级 / 装配级）"
+mutation = "取消时直接 throw 不落库 → 两条都红；把部分步骤丢掉 → 第一条红"
+[[contract.evidence]]
+kind = "gap"
+reason = "「写库失败只记 Warning、不掩盖原始异常、不重试」三句里，只有「仍抛原始异常」有装配级断言；「不重试」无判据——需要能计数的假存储"
+
+[[contract]]
+id = "TRACE-FIELDS-001"
+section = "6.1"
+document = "docs/core/轨迹与观测.md"
+statement = "每条结局都产出记录，且带齐五样：终态、归类码、停因结构化依据、本次用量、完整性标志"
+impl_path = "src/Implementations/AgentWorkbench.Persistence/Traces/ExecutionTraceStore.cs"
+impl_symbols = ["InsertRunAsync", "InsertStepsAsync", "GetAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹与观测.cs"
+cases = ["成功收尾的记录里是succeeded且没有归类码", "模型抛异常时记录里是failed且归类为unhandled_error", "循环终止的记录里能读出观测次数与阈值", "跑满迭代的记录里能读出轮次与预算"]
+strength = "结局与归类码「分开」有直接证据（成功无码、失败有码）；停因结构化依据只覆盖循环与迭代两类，超时与预算两类靠 token 预算那条间接成立"
+mutation = "把 Status 与 Code 合成一个字段 → 前两条红；停因 Detail 不落库 → 后两条红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹落库迁移.cs"
+cases = ["记录形状上的事实在表里都有列", "写进去的事实能原样读回来"]
+strength = "形状与表结构一一对照、写入后原样读回。这两条守的是「记录里有的，库里也得有」，不守字段语义对不对"
+mutation = "新增字段但不加迁移列 → 第一条红；读回时漏映射一个字段 → 第二条红"
+
+[[contract]]
+id = "TRACE-USAGE-001"
+section = "2.3"
+document = "docs/core/轨迹与观测.md"
+statement = "用量取本次 run 的响应对象；供应商没报时记空值，不记 0，不拿进程累计冒充"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Harness/AgentHarnessService.cs"
+impl_symbols = ["Accumulate", "FinishSucceededAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹与观测.cs"
+cases = ["一次run结束后记录里的token等于本次调用上报的用量", "供应商没报用量时记null不记0", "流式run的用量与同步run同口径"]
+strength = "「本次」而非「累计」有直接证据；空值与 0 的区分有单独一条；流式与同步同口径一条"
+mutation = "把 null 兜底成 0 → 第二条红；改用进程级累计读数 → 第一条红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Harness/HarnessRunSemanticsTests.cs"
+cases = ["流式多片用量被累加进轨迹"]
+strength = "装配级：流式多片分别上报时逐片累加。只剩「部分上报缺一项」的边界没有判据（见 gap）"
+mutation = "只取最后一片的用量 → 本条红"
+[[contract.evidence]]
+kind = "gap"
+reason = "供应商只报输入不报输出（或反之）时，Accumulate 走 current 还是 null 无判据；需要能造出部分字段缺失的假响应"
+
+[[contract]]
+id = "TRACE-TRUNC-001"
+section = "3.5"
+document = "docs/core/轨迹与观测.md"
+statement = "截断标志与截断动作共用同一个上界；工具结果、最终答复、记录保留三个上界不合并"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Harness/AgentHarnessService.cs"
+impl_symbols = ["Truncate", "MaxAssistantChars"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Harness/HarnessRunSemanticsTests.cs"
+cases = ["答复长度正好等于上界时不截断且标志为假", "答复超过上界一字时截断到上界且标志为真"]
+strength = "最终答复的上界两侧边界各一条：正好等于不截断、超一字截断。这是「标志与动作共用上界」的直接证据"
+mutation = "把截断标志的 > 改成 >= → 第一条红（2026-11-26 变异实测）；截断动作的 <= 改成 < 内容不变、标志先红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹与观测.cs"
+cases = ["工具结果被截断时该步带截断标志"]
+strength = "工具结果上界只有「带标志」一侧，没有「正好等于上界不截断」的对照；上界本身属 ④ 的配置，本格只搬结果"
+mutation = "工具步的 Truncated 恒 false → 本条红"
+
+[[contract]]
+id = "TRACE-WRITEONLY-001"
+section = "3.2"
+document = "docs/core/轨迹与观测.md"
+statement = "内核只依赖写口，决策路径上不读轨迹"
+impl_path = "src/Core/Engineering/AgentWorkbench.Observability/IExecutionTraceStore.cs"
+impl_symbols = ["IExecutionTraceWriter", "IExecutionTraceReader", "IExecutionTraceStore"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹与观测.cs"
+cases = ["内核只依赖写口_不在决策路径上读轨迹", "观测内核只引Shared_不拖存储与领域进编译期"]
+strength = "两条都是结构断言：依赖方向 + 决策路径不读。守得住「有没有引 reader」，守不住「引用后有没有真读」"
+mutation = "把 Harness 的构造依赖从 IExecutionTraceWriter 换成 IExecutionTraceStore → 第一条红"

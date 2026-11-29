@@ -13,16 +13,39 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Tools/Safety/ToolPolicy.cs"
 impl_symbols = ["IsAllowed"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs"
-cases = ["S04_08", "S04_09", "S04_10", "S04_11"]
-strength = "真实白名单策略；这是准入规则唯一的直接证据"
-mutation = "IsAllowed 改成无条件放行 / StartsWith 换成 Contains / 空表时返回 true"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
+cases = ["精确名匹配且区分大小写", "尾部星号只按前缀放行", "空白名单不放行任何工具", "不支持的匹配形式不得被解释成放行", "批量过滤保持输入顺序且剔除不放行的", "每次判定都读当前配置而不是启动时快照"]
+strength = "真实白名单策略；这是准入规则唯一的直接证据。含热重载（每次判定读 CurrentValue）与「只认精确名+尾部星号」两条边界"
+mutation = "IsAllowed 改成无条件放行 / StartsWith 换成 Contains / 空表时返回 true / 把 CurrentValue 缓存成字段 → 对应行红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs"
-cases = ["S04_12", "S04_13"]
-strength = "Mock 策略：只证明目录去重与汇总后的过滤，不证明真实白名单"
-mutation = "删掉目录里的去重 / SelectMany 只取第一个提供方"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCatalogTests.cs"
+cases = ["真实策略接进目录后只放行名单内的工具", "名字列表与工具列表逐项一致", "空白名单时目录为空", "同名工具只登记一次", "多个提供方汇总后统一过滤", "每次取工具都重新解析提供方而不是构造期快照"]
+strength = "目录侧：真实策略接进来后只放行名单内、名字列表与工具列表逐项一致、去重与多提供方汇总成立、每次取工具重新解析（非构造期快照）"
+mutation = "删掉 .Where(_policy.IsAllowed) / 删掉 .DistinctBy / SelectMany 只取第一个提供方 / 构造期解析一次存字段 → 对应行红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/McpToolCapabilityTests.cs"
+cases = ["未声明标注时只有逐个点名信任才进目录", "server整体不暴露时逐个信任也不进目录"]
+strength = "只覆盖「没声明」与 server 整体开关：未声明时不点名就不进、点名才进；整体不暴露时点名也不进"
+mutation = "从 eligible 判断里去掉 trusted 或 server.ExposeToModel → 两条分别红"
+[[contract.evidence]]
+kind = "gap"
+reason = "DestructiveHint=true 永不进目录、ReadOnlyHint=true 可进目录两分支无测具：现有测造不出 McpClientTool.ProtocolTool.Annotations，未验"
+
+[[contract]]
+id = "TOOL-EXCLUSIVE-001"
+section = "4.1"
+document = "docs/core/工具执行.md"
+statement = "业务动作只有一条执行路径：工具面只能提交，全仓只有动作闸直接调用执行体"
+impl_path = "src/Core/Tools/AgentWorkbench.Tools.Builtin/ProposeActionTool.cs"
+impl_symbols = ["ProposeActionTool"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ArchitectureTests/副作用出口门禁.cs"
+cases = ["只有动作闸直接调用执行体", "工具面拿不到审批端口"]
+strength = "源码扫描（弱一档）：执行体调用点只在 ActionRunService，工具面只依赖提交端口；守得住「有没有写第二处」，守不住「写得对不对」"
+mutation = "在别处添一处 Executor.ExecuteAsync 调用 → 第一条红（2026-11-26 实测）；把工具面字段改成 IActionRunAdmin → 第二条红（同日实测）"
 
 [[contract]]
 id = "TOOL-APPROVAL-001"
@@ -33,10 +56,10 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Tools/ToolExecutionPipeline
 impl_symbols = ["InspectApprovalAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs"
-cases = ["S04_16", "S04_17", "S04_18"]
-strength = "Ask 无审批者拒绝 / Deny 拒绝 / Auto 不打扰审批者——三态各有断言"
-mutation = "InspectApprovalAsync 的 Approver is null 分支 return null → S04_16 红；Deny 分支 return null → S04_17 红；Auto 分支也走 RequestAsync → S04_18 红（2026-11-23 前两条实测过）"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
+cases = ["请求审批但没有审批者时拒绝且不执行工具", "策略直接拒绝时不执行工具", "自动放行时不打扰审批者", "人工批准后只执行一次", "人工拒绝时不执行且归类为用户拒绝", "审批超时按不可用拒绝且不执行", "审批通道故障按不可用拒绝且不执行", "调用方取消原样抛不被记成审批拒绝"]
+strength = "五个出口全覆盖：Auto 不打扰、Deny 直拒、Ask 无审批者拒、Ask 批准后执行一次、Ask 人工拒绝记 UserDenied、超时按 Unavailable、通道故障按 Unavailable、调用方取消原样抛（不记成审批拒绝）"
+mutation = "Approver is null 分支 return null / Deny 分支 return null / Auto 分支也走 RequestAsync / `approved ? null : UserDenied` 恒 null 或改成 Unavailable / 去掉 .WaitAsync(timeout) / catch(Exception) 改成 return null / 取消分支被 catch(Exception) 吞掉 → 对应行红"
 
 [[contract]]
 id = "TOOL-RESULT-001"
@@ -47,16 +70,16 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Tools/ToolExecutionPipeline
 impl_symbols = ["CompleteCall"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCallGapTests.cs"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
 cases = ["结果进模型前有内容上界"]
 strength = "轨迹存截断版、回填用截断版——两个读者有判据"
 mutation = "Truncate(text) 改回 result"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs"
-cases = ["S04_19"]
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
+cases = ["完成事件携带完整结果而轨迹存截断版"]
 strength = "事件里是全文、轨迹里是截断版 + 标志——两个读者分开断言"
-mutation = "CompleteCall 里 ToolCompleted 改传 completed（截断版）→ S04_19 红（2026-11-23 实测）"
+mutation = "CompleteCall 里 ToolCompleted 改传 completed（截断版）→ 完成事件携带完整结果而轨迹存截断版 红（2026-11-23 实测）"
 
 [[contract]]
 id = "TOOL-VETO-001"
@@ -66,8 +89,17 @@ statement = "结果否决必须停止工具环，同时保留已产生的结果"
 impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Tools/ToolExecutionPipeline.cs"
 impl_symbols = ["Veto"]
 [[contract.evidence]]
-kind = "gap"
-reason = "否决分支无独立负控：删掉 context.Terminate = true 不会红；否决端口的领域实现也未被任何装配用例注入"
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
+cases = ["否决后停环且结果保留仍是证据", "不否决时环继续且没有停因"]
+strength = "注入 IToolResultVeto 后：结果留账、停因可查、执行体一次、模型不再回问；不否决时环继续作绿对照"
+mutation = "删掉 context.Terminate = true → 第一条红（2026-11-26 实测）；删掉 run.StopAt(veto) → 第一条红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
+cases = ["否决读到的是未截断全文而轨迹仍是截断版"]
+strength = "否决拿到 600 字全文、轨迹只留 120 字——判断不建立在已丢内容的文本上"
+mutation = "把 Inspect(context.Function.Name, text) 改成传 Truncate(text) → 本条红"
 
 [[contract]]
 id = "TOOL-RECOVERY-001"
