@@ -1,7 +1,6 @@
 namespace AgentWorkbench.Webapi.Controllers;
 
 using System.Text.Json;
-using AgentWorkbench.ActionGateway;
 using AgentWorkbench.Ports;
 using AgentWorkbench.Webapi.Actions;
 using AgentWorkbench.Webapi.Auth;
@@ -19,14 +18,14 @@ using PortsActionResult = AgentWorkbench.Ports.ActionResult;
 [Route("api/actions")]
 public sealed class ActionsController : ControllerBase
 {
-    private readonly ActionRunService _service;
+    private readonly IActionRunAdmin _service;
     private readonly IActionRunStore _store;
     private readonly IActionSubjectProvider _subjects;
     private readonly IActionHistoryQuery _history;
     private readonly IActionSet _actionSet;
 
     public ActionsController(
-        ActionRunService service,
+        IActionRunAdmin service,
         IActionRunStore store,
         IActionSubjectProvider subjects,
         IActionHistoryQuery history,
@@ -152,7 +151,7 @@ public sealed class ActionsController : ControllerBase
                 subject = request.Subject,
                 arguments = request.Arguments,
                 at = checkpoint.At,
-                actionSet = _service.ActionSetName,
+                actionSet = _actionSet.Name,
             });
         }
 

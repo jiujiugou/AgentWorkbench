@@ -34,7 +34,7 @@ internal static class PipelineDriver
     /// <summary>
     /// 跑一次完整工具环：模型第 1 轮返回工具调用（脚本决定），结果回填后再问模型（脚本决定）。
     /// 这里保留 try/catch 只为兜住确实向外传播的异常（如模型层自己失败）并把 run 交回测试查轨迹；
-    /// 普通工具异常由 MEA 转成结果消息回填，不会冒到这里 —— 见 ToolCallGapTests 的 H3 复验（2026-11-12 实测绿）。
+    /// 普通工具异常由 MEA 转成结果消息回填，不会冒到这里 —— 见《异常旁路》的复验（2026-11-12 实测绿）。
     /// </summary>
     public static async Task<DriveResult> DriveAsync(
         ScriptedChatClient inner,

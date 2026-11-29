@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
@@ -22,9 +23,12 @@
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^24.13.3",
     "@vitejs/plugin-vue": "^6.0.8",
+    "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",
+    "jsdom": "^31.0.1",
     "typescript": "~6.0.2",
     "vite": "^8.3.0",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.11"
   }
 }

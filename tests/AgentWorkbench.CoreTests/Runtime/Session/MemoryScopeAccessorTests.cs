@@ -86,4 +86,21 @@ public sealed class MemoryScopeAccessorTests
         Assert.Equal(new string?[] { "slower", "faster" }, results);
         Assert.Null(accessor.Current);
     }
+
+    // [S5] 作用域承载在实例上而不是静态字段：同一进程里两个 harness 各建一个 accessor 时，
+    // 一个 run 的 Begin 不能出现在另一个 accessor 的 Current 里（否则跨 harness 串作用域）。
+    // 负控：把 AsyncLocalMemoryScopeAccessor.cs:26 的 `private readonly AsyncLocal<MemoryScope?> _ambient`
+    //       改成 static → 第二条断言读到 A 的作用域，红。
+    [Fact]
+    public void S5_两个accessor实例互不影响()
+    {
+        var a = new AsyncLocalMemoryScopeAccessor();
+        var b = new AsyncLocalMemoryScopeAccessor();
+
+        using (a.Begin(Outer))
+        {
+            Assert.Equal(Outer, a.Current);
+            Assert.Null(b.Current);
+        }
+    }
 }

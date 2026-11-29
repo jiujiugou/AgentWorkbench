@@ -122,4 +122,19 @@ public sealed class SessionRunGateTests
         Assert.Equal(AgentRunCode.SessionBusy, single.Code);
         Assert.False(string.IsNullOrWhiteSpace(single.Error));
     }
+
+    // [G6] 空白会话 id 直接拒绝：空键会让所有「没带 id」的调用挤在同一把锁上，
+    // 静默退化成全局串行——另一个会话永远抢不到。
+    // 负控：删掉 SessionRunGate.cs:42 的 ArgumentException.ThrowIfNullOrWhiteSpace → 不抛，三条用例红。
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task G6_空白会话id直接拒绝(string? sessionId)
+    {
+        var gate = new SessionRunGate();
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(
+            () => gate.TryAcquireAsync(sessionId!).AsTask());
+    }
 }

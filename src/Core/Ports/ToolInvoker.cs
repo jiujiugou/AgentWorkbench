@@ -81,6 +81,11 @@ public interface IToolInvoker
 /// 请求里的 <c>amount</c> 要变成 <c>data.grand_total</c>，但它既不是顶层工具参数、也不能由请求自带 data 对象。
 /// 被映射的参数从顶层移除、只出现在承载对象里；目标字段仍须在 <see cref="WritableFields"/> 白名单中。
 /// </param>
+/// <param name="RowFields">
+/// 子表字段的行级白名单：顶层字段名 → 该字段数组里每一行允许出现的键。
+/// <b>数组没有在这里声明就等于不许传</b>——只把字段名放进 <see cref="WritableFields"/> 而没声明行级白名单，
+/// 整个数组会被拒。理由：只校验顶层字段名时，行内字段（金额、数量、单价）是不设防的。
+/// </param>
 public sealed record McpActionBinding(
     string ActionKey,
     string ToolName,
@@ -90,16 +95,22 @@ public sealed record McpActionBinding(
     string? WritableFieldsArgument = null,
     IReadOnlyList<string>? WritableFields = null,
     string? FixedFieldsJson = null,
-    IReadOnlyDictionary<string, string>? DataFields = null)
+    IReadOnlyDictionary<string, string>? DataFields = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? RowFields = null)
 {
     public static readonly IReadOnlyDictionary<string, string> NoRenames =
         new Dictionary<string, string>(StringComparer.Ordinal);
+
+    public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> NoRows =
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
 
     public IReadOnlyDictionary<string, string> Names => ArgumentNames ?? NoRenames;
 
     public IReadOnlyDictionary<string, string> Constants => FixedArguments ?? NoRenames;
 
     public IReadOnlyDictionary<string, string> DataFieldsMap => DataFields ?? NoRenames;
+
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> RowFieldsMap => RowFields ?? NoRows;
 
     /// <summary>是否声明了字段闸。没声明不代表放行，而是「这个工具没有可写的自由字段」。</summary>
     public bool GuardsFields => !string.IsNullOrWhiteSpace(WritableFieldsArgument);

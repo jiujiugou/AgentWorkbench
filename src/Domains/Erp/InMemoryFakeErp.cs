@@ -72,7 +72,7 @@ public sealed class InMemoryFakeErp : IActionExecutor
     private ActionResult DoDraft(ActionRequest request)
     {
         DraftCallCount++;
-        ErpArguments.TryReadAmount(request, out var amount);
+        ErpArguments.TryReadAmount(request.Arguments, request.ActionKey, out var amount);
         // Draft 不写状态、不生成单号，重复调用无副作用。
         return ErpResults.Succeeded(request.RequestId, null, new { state = "draft", amount, preview = true });
     }
@@ -84,7 +84,7 @@ public sealed class InMemoryFakeErp : IActionExecutor
             return ErpResults.Succeeded(request.RequestId, existing.ExternalId,
                 new { state = existing.State, document_id = existing.ExternalId, duplicated = true });
 
-        ErpArguments.TryReadAmount(request, out var amount);
+        ErpArguments.TryReadAmount(request.Arguments, request.ActionKey, out var amount);
         var externalId = $"PO-2026-{++_sequence:D4}";
         var doc = new ErpDocument(externalId, request.RequestId, amount, "Submitted");
         _byRequestId[request.RequestId] = doc;

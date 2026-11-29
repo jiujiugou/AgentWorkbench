@@ -45,12 +45,24 @@ public static class PendingRequestCodec
         if (pending is null || string.IsNullOrWhiteSpace(pending.RequestId) || string.IsNullOrWhiteSpace(pending.ActionKey))
             return null;
 
-        using var doc = JsonDocument.Parse(pending.ArgumentsJson);
+        // 参数是原始 JSON 文本，可能因为快照被写坏而不是合法 JSON。
+        // 与外层反序列化同等对待：解码失败返回 null，调用方按「checkpoint 不可用」处理。
+        JsonElement arguments;
+        try
+        {
+            using var doc = JsonDocument.Parse(pending.ArgumentsJson);
+            arguments = doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
         return new ActionRequest(
             pending.RequestId,
             pending.Subject,
             pending.ActionKey,
-            doc.RootElement.Clone(),
+            arguments,
             pending.IdempotencyKey);
     }
 }

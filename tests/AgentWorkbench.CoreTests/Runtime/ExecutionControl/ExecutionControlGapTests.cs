@@ -13,7 +13,7 @@ namespace AgentWorkbench.CoreTests.Runtime.ExecutionControl;
 /// ② 职责里「超时必须是真取消」的穿透验证（令牌链进动作，不是外层等时间后放弃）。
 ///
 /// 职责 5「判定时机：环内、执行前」是跨模块行为，判定点在 Runtime.Tools 的 FunctionInvoker，
-/// 其测试归工具执行方向（S04 流程验收 / ToolCallGapTests），不在此重复。
+/// 其测试归工具执行方向（CoreTests/Runtime/Tools 下按文档组织的类），不在此重复。
 /// 每条负控写在断言旁的注释里：改坏哪里必须红。
 /// </summary>
 public sealed class LoopGapTests

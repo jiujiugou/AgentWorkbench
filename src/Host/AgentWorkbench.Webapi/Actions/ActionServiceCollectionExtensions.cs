@@ -78,7 +78,13 @@ public static class ActionServiceCollectionExtensions
         }
 
         services.AddSingleton<IActionSet>(sp => ResolveActionSet(configuration, sp));
+
+        // 一个实现，两个面：工具面只要提交（IActionRunSubmitter），宿主审批页要处置（IActionRunAdmin）。
+        // 注册成同一个实例，是为了让「审批页看到的状态」和「工具提交进去的状态」必然同源；
+        // 分面只是收窄可见范围，不产生第二份状态。
         services.AddSingleton<ActionRunService>();
+        services.AddSingleton<IActionRunSubmitter>(sp => sp.GetRequiredService<ActionRunService>());
+        services.AddSingleton<IActionRunAdmin>(sp => sp.GetRequiredService<ActionRunService>());
 
         // 方案第 4 步：一个「填单工具」。能力清单来自注入的 IActionSet.Specs，
         // 工具本身业务无关，换域时自动换成新域的能力描述。
@@ -128,7 +134,7 @@ public static class ActionServiceCollectionExtensions
             configuration[ErpMcpDraftToolConfigKey],
             configuration[ErpMcpSubmitToolConfigKey],
             configuration[ErpMcpCancelToolConfigKey]);
-        return new ErpActionSet(new McpActionExecutor(invoker, bindings));
+        return new ErpActionSet(new McpActionExecutor(invoker, bindings), invoker);
     }
 
     /// <summary>

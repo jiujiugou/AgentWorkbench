@@ -165,19 +165,14 @@ path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/MemoryRetentionTests.c
 expect = 3
 
 [[documents.fact]]
-claim = "会话互斥 5 个测试方法"
+claim = "会话互斥 6 个测试方法"
 check = "test-count"
 path = "tests/AgentWorkbench.CoreTests/Runtime/Session/SessionRunGateTests.cs"
-expect = 5
+expect = 6
 
 [[documents.fact]]
-claim = "记忆作用域 4 个测试方法"
+claim = "记忆作用域 5 个测试方法"
 check = "test-count"
 path = "tests/AgentWorkbench.CoreTests/Runtime/Session/MemoryScopeAccessorTests.cs"
-expect = 4
+expect = 5
 
-[[documents.fact]]
-claim = "会话契约 6 个测试方法（含 1 条预期红）"
-check = "test-count"
-path = "tests/AgentWorkbench.ApplicationTests/Runtime/SessionContractTests.cs"
-expect = 6

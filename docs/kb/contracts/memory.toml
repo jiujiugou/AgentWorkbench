@@ -90,14 +90,8 @@ statement = "会话快照损坏时降级重建而不永久卡死，取消不被�
 impl_path = "src/Implementations/AgentWorkbench.Memory.Persistence/SqliteSessionStore.cs"
 impl_symbols = ["SqliteSessionStore", "GetOrCreateAsync", "DeserializeAsync"]
 [[contract.evidence]]
-kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Runtime/SessionContractTests.cs"
-cases = ["F45_CorruptSnapshot_Degrades_WithoutThrowing"]
-strength = "半验：内存臂真跑（坏 factory 不抛、只新建、不碰序列化），落库臂只做源码结构断言（catch→LogWarning→Delete→新建顺序）"
-mutation = "删掉落库版 catch (Exception ex) 降级分支或删 LogWarning → 结构断言红；去掉 Clone → Clone 断言红"
-[[contract.evidence]]
 kind = "gap"
-reason = "落库臂从没真跑过：测试项目未引用 Memory.Persistence，「两臂同契约」实为内存版两个独立实例逐字段比；要真验需加 ProjectReference 并喂同一套用例给 SqliteSessionStore"
+reason = "原判据文件 tests/AgentWorkbench.ApplicationTests/Runtime/SessionContractTests.cs 在 dac0d1f「按职责分界」重构时移除，F45 只在 CoreTests/Runtime/Session/SessionStoreTests.cs 留下同名不同内容的用例，原「内存臂+落库臂同契约」的判定已不存在。落库臂本来就从未真跑：测试项目未引用 Memory.Persistence。要真验需加 ProjectReference 并喂同一套用例给 SqliteSessionStore；在此之前本条记未验，不冒充通过。"
 
 [[contract]]
 id = "MEM-DEFAULT-001"
@@ -107,17 +101,8 @@ statement = "长期记忆默认必须停用，且停用不删数据；工具注�
 impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Session/MemoryOptions.cs"
 impl_symbols = ["LongTermEnabled"]
 [[contract.evidence]]
-kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Runtime/SessionContractTests.cs"
-cases = ["F47_DefaultOptions_LongTermEnabledMustBeFalse", "F47_OptionsSource_DefaultMustBeFalse", "F47_ToolRegistration_FallbackMustBeFalse"]
-strength = "预期红：当前默认 true、注册表 fallback ?? true，与 ADR 0016 §五 A5/B7 相反；红是正确验收信号"
-mutation = "把 MemoryOptions 默认改 false、注册表 ?? true 改 ?? false → 三条转绿（这才是正确实现）"
-[[contract.evidence]]
-kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Runtime/SessionContractTests.cs"
-cases = ["F46_TwoArms_SameContract"]
-strength = "绿对照：同一对象里 SessionEnabled 默认 true，证明「读默认值」的方式有效，不是恒红断言"
-mutation = "改成断言任何默认值都为 false → 绿对照应红"
+kind = "gap"
+reason = "原三条预期红判据（F47_DefaultOptions / F47_OptionsSource / F47_ToolRegistration）随 SessionContractTests.cs 在 dac0d1f 一并移除，现无任何测试在守「长期记忆默认停用」。依据仍在 ADR 0016 §五 A5/B7：默认应为 false、注册表 fallback 应为 ?? false；当前实现是否如此未经核对。本条记未验，不把「曾经写过判据」当作现在有判据。"
 
 [[contract]]
 id = "MEM-RECALL-001"

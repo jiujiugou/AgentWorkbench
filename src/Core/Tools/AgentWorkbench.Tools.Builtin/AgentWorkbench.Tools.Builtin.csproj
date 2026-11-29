@@ -13,11 +13,11 @@
   <ItemGroup>
     <ProjectReference Include="..\AgentWorkbench.Tools.Abstractions\AgentWorkbench.Tools.Abstractions.csproj" />
     <!--
-      唯一例外：翻译工具需要既有收单入口 ActionRunService（ActionGateway）与动作契约（Ports）。
-      两者都零 NuGet 包依赖，且方向单向、无环；ActionGateway / Ports 都不反过来引用 Builtin。
+      只引动作契约（Ports），不引动作闸实现：翻译工具拿的是 IActionRunSubmitter，
+      它编译期就看不见 ApproveAsync，更看不见 ActionGateway 程序集。
+      「模型批不了自己提的动作」因此是编译期事实，不靠代码审查。
       除此之外本工程仍只放「与业务无关的最小工具集」，不得出现任何能力名或参数含义判断。
     -->
     <ProjectReference Include="..\..\Ports\AgentWorkbench.Ports.csproj" />
-    <ProjectReference Include="..\..\Actions\AgentWorkbench.ActionGateway\AgentWorkbench.ActionGateway.csproj" />
   </ItemGroup>
 </Project>

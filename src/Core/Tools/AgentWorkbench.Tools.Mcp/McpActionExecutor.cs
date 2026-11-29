@@ -230,6 +230,23 @@ public sealed class McpActionExecutor : IActionExecutor
                     return null;
                 }
 
+                // 数组必须逐行校验：只查顶层字段名的话，行内的 amount/rate/qty 是不设防的，
+                // 而「提交不能顺手改金额」这条保证恰恰死在行内字段上。
+                if (field.Value.ValueKind == JsonValueKind.Array)
+                {
+                    if (!binding.RowFieldsMap.TryGetValue(field.Name, out var rowAllow))
+                    {
+                        error = $"字段 {field.Name} 是数组，但绑定没有声明行级白名单";
+                        return null;
+                    }
+
+                    if (RowViolation(field.Name, field.Value, rowAllow) is { } violation)
+                    {
+                        error = violation;
+                        return null;
+                    }
+                }
+
                 fields[field.Name] = field.Value.Clone();
             }
         }
@@ -250,6 +267,32 @@ public sealed class McpActionExecutor : IActionExecutor
 
         rebuilt[holder] = JsonSerializer.SerializeToElement(fields);
         return JsonSerializer.SerializeToElement(rebuilt);
+    }
+
+    /// <summary>子表逐行校验：每一行的键都必须在该字段的行级白名单里。返回 null 表示通过。</summary>
+    /// <remarks>
+    /// 为什么必须逐行：顶层字段闸只管 <c>data</c> 里有哪些键，管不到 <c>items[0].rate</c>。
+    /// 而采购单的金额正是明细行算出来的 —— 行内不设防，等于「提交不能顺手改金额」这条保证作废。
+    /// 行级白名单未声明时整段数组拒绝（fail-closed），不做「没声明就放行」。
+    /// </remarks>
+    private static string? RowViolation(string field, JsonElement rows, IReadOnlyList<string> allowed)
+    {
+        var index = 0;
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object)
+                return $"字段 {field}[{index}] 不是对象";
+
+            foreach (var cell in row.EnumerateObject())
+            {
+                if (!allowed.Contains(cell.Name, StringComparer.Ordinal))
+                    return $"字段 {field}[{index}].{cell.Name} 不在行级白名单里";
+            }
+
+            index++;
+        }
+
+        return null;
     }
 
     /// <summary>按点号路径取业务键，如 <c>data.name</c>。取不到返回 null，不猜。</summary>

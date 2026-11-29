@@ -49,15 +49,15 @@ public sealed class UnavailableTraceSink : ITraceSink
         => ValueTask.FromResult(new AuditWriteResult(false, "trace sink unavailable; fail-closed"));
 }
 
+/// <summary>
+/// 空执行体：零配置装配里即使有人绕到执行那一格，也只会拿到 <c>executor_missing</c>。
+/// 本类按设计永不被调用（四道校验在它之前就全拒），因此不提供调用计数——
+/// 计数器永远为 0，只会成为一条没人读的死代码。
+/// </summary>
 public sealed class NoExecutor : IActionExecutor
 {
-    public int CallCount { get; private set; }
-
     public ValueTask<ActionResult> ExecuteAsync(ActionSpec spec, ActionRequest request, CancellationToken ct)
-    {
-        CallCount++;
-        return ValueTask.FromResult(ActionResults.Reject(request.RequestId, ActionRejectionCodes.ExecutorMissing));
-    }
+        => ValueTask.FromResult(ActionResults.Reject(request.RequestId, ActionRejectionCodes.ExecutorMissing));
 }
 
 /// <summary>

@@ -88,4 +88,43 @@ public sealed class AgentExecutionControlServiceTests
         Assert.Equal("timeout", AgentRunStatus.Timeout);
         // 负控 [F1.5]：把两个 code 写成同一字符串 → 本条必须红。
     }
+
+    // 负控：把 ExecuteAsync 的 catch 放宽成 `catch (Exception)` → 业务异常被吞成超时 → 本条必须红。
+    [Fact]
+    public async Task 动作自身抛的异常原样穿透_不包装成超时()
+    {
+        // 只有「令牌被超时取消」才允许改写成 AgentRunTimeoutException；别的异常必须原样出去，
+        // 否则真正的工具 / 逻辑故障会被伪装成「跑太久」，排查方向被带偏。
+        var loop = Loop(timeoutSeconds: 30);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            loop.ExecuteAsync<int>(_ => throw new InvalidOperationException("工具炸了")));
+
+        Assert.Equal("工具炸了", ex.Message);
+        Assert.IsNotType<AgentRunTimeoutException>(ex);
+    }
+
+    // 负控：CreateGuard 丢掉 usage 参数（`new AgentRunGuard(_options)`）→ 守卫看不到用量 → 本条必须红。
+    [Fact]
+    public void CreateGuard接上的用量源_真的参与预算判定()
+    {
+        // 测的是工厂的接线：options 里的预算只有和调用方给的用量源一起进守卫才生效。
+        var loop = new AgentExecutionControlService(
+            Options.Create(new AgentExecutionControlOptions { MaxTokensPerRun = 50 }),
+            NullLogger<AgentExecutionControlService>.Instance);
+
+        var stop = loop.CreateGuard(new RisingUsage(100))
+            .InspectToolCall(new ToolCallObservation(0, "t", "{}"));
+
+        Assert.NotNull(stop);
+        Assert.Equal(AgentRunCode.BudgetExceeded, stop!.Code);
+    }
+
+    // 负控：AgentRunTimeoutException 的基类从 TimeoutException 换成别的 → 本条必须红。
+    [Fact]
+    public void run超时异常仍是TimeoutException_调用方catch得住()
+    {
+        // 契约写在 IAgentExecutionControl：调用方可以只 catch (TimeoutException) 就兜住整轮超时。
+        Assert.IsAssignableFrom<TimeoutException>(new AgentRunTimeoutException(7));
+    }
 }

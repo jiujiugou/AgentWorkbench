@@ -227,6 +227,61 @@ public sealed class SessionStoreTests
         Assert.Same(yRound2, yAfter);
         Assert.Equal(3, pairFactory.CreateCount);   // x、y 各建 1 次 + x 过期后重建 1 次
     }
+
+    // [F4.5] 并发未命中：第二个请求必须等第一个建完并直接复用，不能各建一个（否则两者各写各的会话状态，
+    //        后写覆盖先写，就是「丢消息」那类事故）。
+    // 负控：删掉 SessionStore.cs:79-80 锁内双检 `if (TryGetLive(sessionId, out existing)) return existing;`
+    //       → 第二个请求拿到锁后会再调一次 CreateAsync，CreateCount 变 2、Assert.Same 红。
+    [Fact]
+    public async Task F45_并发未命中同一会话_只新建一次()
+    {
+        var time = new FakeTimeProvider();
+        var store = CreateStore(time, ttlMinutes: 0, maxCached: 0);
+        var factory = new GatedSessionFactory();
+
+        // 第一个请求停在 CreateAsync 里（占着建会话闸门），确保第二个请求确实要等锁
+        var first = store.GetOrCreateAsync("s", factory);
+        await factory.FirstCreateStarted;
+
+        var second = store.GetOrCreateAsync("s", factory);
+        factory.ReleaseCreate();
+
+        var sessions = await Task.WhenAll(first, second);
+
+        Assert.Equal(1, factory.CreateCount);
+        Assert.Same(sessions[0], sessions[1]);
+        Assert.Equal(1, SessionStoreProbe.Count(store));
+    }
+
+    /// <summary>
+    /// 可控放行的测试替身：第一次 CreateAsync 进入后挂住，让调用方有机会把「并发未命中」造出来。
+    /// </summary>
+    private sealed class GatedSessionFactory : ISessionFactory
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int CreateCount { get; private set; }
+
+        public Task FirstCreateStarted => _started.Task;
+
+        public void ReleaseCreate() => _release.SetResult();
+
+        public async ValueTask<AgentSession> CreateAsync(CancellationToken cancellationToken)
+        {
+            CreateCount++;
+            _started.TrySetResult();
+            await _release.Task;
+            return new Mock<AgentSession>().Object;
+        }
+
+        // 本用例只走建会话路径；序列化被调用说明存储实现跑偏了，直接炸掉。
+        public ValueTask<JsonElement> SerializeAsync(AgentSession session, CancellationToken cancellationToken)
+            => throw new NotSupportedException("内存版不应序列化");
+
+        public ValueTask<AgentSession> DeserializeAsync(JsonElement state, CancellationToken cancellationToken)
+            => throw new NotSupportedException("内存版不应反序列化");
+    }
 }
 
 /// <summary>

@@ -14,7 +14,7 @@ using AgentWorkbench.Ports;
 ///
 /// 共同顺序铁律：四道校验 → 审批 → 幂等领取 → 执行 → 超时只查证 → 收口。
 /// </summary>
-public sealed class ActionRunService
+public sealed class ActionRunService : IActionRunAdmin
 {
     private readonly IActionSet _actionSet;
     private readonly FailClosedActionGateway _gateway;

@@ -27,7 +27,7 @@ namespace AgentWorkbench.CoreTests.Runtime;
 /// ② 循环驱动的 Harness 级回归锁（对应 docs/core/循环驱动.md 第六节）。
 ///
 /// 定位：验「一次真 run 里循环到底怎么转」，不是验装配形状（① 的 请求装配.cs 已经验了
-/// 「没包第二层」），也不是验工具层回填（④ 的 ToolCallGapTests）。
+/// 「没包第二层」），也不是验工具层回填（④ 的《成功收口》）。
 /// 循环本体由 MEA 的 FunctionInvokingChatClient 提供，本仓不自研——这里锁的是
 /// 「装配是自己的、升级框架后不能被悄悄改坏」。
 ///

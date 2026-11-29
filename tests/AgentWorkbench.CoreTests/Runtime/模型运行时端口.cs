@@ -138,6 +138,20 @@ public sealed class 模型运行时端口
         Assert.Equal("override-model", endpoint.Model);
     }
 
+    // 负控：删掉回退分支里的 `modelOverride ??`（一律用配置模型）→ 本条红。
+    [Fact]
+    public async Task 无激活供应商时_调用方指定的模型仍覆盖配置()
+    {
+        var factory = Create(new FakeSource(null));
+
+        var endpoint = await factory.ResolveAsync("override-model", default);
+
+        Assert.NotNull(endpoint);
+        Assert.Null(endpoint.ProviderId);
+        Assert.Equal("override-model", endpoint.Model);
+        Assert.Equal("https://fallback.example/v1", endpoint.BaseUrl);
+    }
+
     [Fact]
     public async Task 无激活供应商但配置就绪时_走配置兜底()
     {

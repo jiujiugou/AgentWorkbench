@@ -7,6 +7,7 @@ using AgentWorkbench.Runtime.Harness;
 using AgentWorkbench.Runtime.Model;
 using AgentWorkbench.Runtime.Session;
 using AgentWorkbench.Runtime.Tools;
+using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -122,5 +123,52 @@ public sealed class ContextComposerTests
         // 反例对照：有内容时非 null，且首尾空白被压掉（不是原样透传）。
         Assert.Equal("你是客服",
             composer.Compose(new ContextRequest("本轮", Instructions: "  你是客服  ")).Instructions);
+    }
+
+    // [F3.2] 入参校验：请求对象本身不能为 null。
+    // 负控：删掉 Compose 开头的 ArgumentNullException.ThrowIfNull(request) → 本条红（会变成 NullReferenceException）。
+    [Fact]
+    public void 请求为null时抛出参数空异常()
+    {
+        Assert.Throws<ArgumentNullException>(() => CreateComposer().Compose(null!));
+    }
+
+    // [F3.3] 入参校验：本轮输入为空或全空白时不装配，且异常指向 request 参数。
+    // 负控：把 Compose 的 IsNullOrWhiteSpace 换成 IsNullOrEmpty → 全空白那条红；整段校验删掉 → 两条都红。
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void 本轮输入为空或全空白时拒绝装配(string input)
+    {
+        var ex = Assert.Throws<ArgumentException>(() => CreateComposer().Compose(new ContextRequest(input)));
+
+        Assert.Equal("request", ex.ParamName);
+    }
+
+    // [F3.4] 历史 provider 由 DI 提供：多次取都拿容器里那一个，而不是每次新建。
+    // 负控：把 CreateChatHistoryProvider 改成每次 new InMemoryChatHistoryProvider(...) → Same 断言红。
+    [Fact]
+    public void 历史provider取多次都是容器里同一个实例()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNitroContext(new ConfigurationBuilder().Build());
+        using var provider = services.BuildServiceProvider();
+
+        var composer = provider.GetRequiredService<IRequestContextComposer>();
+        var registered = provider.GetRequiredService<ChatHistoryProvider>();
+
+        Assert.Same(registered, composer.CreateChatHistoryProvider());
+        Assert.Same(composer.CreateChatHistoryProvider(), composer.CreateChatHistoryProvider());
+    }
+
+    // [F3.7] Options 暴露的是配置绑定后的值（关掉时读到 false，而不是字段默认的 true）。
+    // 负控：把 Options 从 options.Value 改成 new ContextOptions() → 本条红。
+    [Fact]
+    public void Options暴露的是配置绑定后的值()
+    {
+        var composer = CreateComposer(o => o.Enabled = false);
+
+        Assert.False(composer.Options.Enabled);
     }
 }

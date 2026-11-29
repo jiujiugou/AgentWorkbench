@@ -68,7 +68,7 @@ public sealed class GiteaAdapter : IActionExecutor
                     state_permissions = Obj(root, "permissions"),
                     created_at = Str(root, "created_at"),
                     updated_at = Str(root, "updated_at"),
-                    time_basis = "utc-rfc3339",
+                    time_basis = TimeBasis(Str(root, "created_at")),
                 }, ct),
 
             GiteaActionSpecs.IssueQueryKey => await ReadAsync(request,
@@ -136,6 +136,14 @@ public sealed class GiteaAdapter : IActionExecutor
 
     private static ActionResult MapFailure(string requestId, GiteaResponse response)
     {
+        // 超时是「不知道成没成」，不是「失败」。必须报 Unknown 而不是 Failed，
+        // 否则 ActionRunService 的查证分支（只在 Unknown/Timeout 上进入）永远不触发，
+        // 真超时就变成「直接判失败、不查证、不拿外部单号」——2026-11-27 真跑抓到的断链。
+        // 与 FakeErp / FakeLab / McpActionExecutor 三个执行体的编码对齐。
+        if (response.StatusCode == 0 && response.TransportError == "timeout")
+            return Unknown(requestId, GiteaErrorCodes.Timeout,
+                "上游超时，结果未知；须查证，不得重放写动作");
+
         // 403 的 body 含 `token scope=...`，绝不透传；只给一个通用码与不含权限结构的说明。
         var (code, reason) = response.StatusCode switch
         {
@@ -144,7 +152,6 @@ public sealed class GiteaAdapter : IActionExecutor
             404 => (GiteaErrorCodes.NotFoundOrForbidden, "资源不存在，或无权查看其存在"),
             429 => (GiteaErrorCodes.RateLimited, "上游限流"),
             >= 500 => (GiteaErrorCodes.UpstreamError, "上游服务错误"),
-            0 when response.TransportError == "timeout" => (GiteaErrorCodes.Timeout, "上游超时，结果未知"),
             0 => (GiteaErrorCodes.UpstreamError, "传输失败"),
             _ => (GiteaErrorCodes.UpstreamError, "未预期的上游响应"),
         };
@@ -161,8 +168,25 @@ public sealed class GiteaAdapter : IActionExecutor
         created_at = Str(root, "created_at"),
         updated_at = Str(root, "updated_at"),
         closed_at = Str(root, "closed_at"),
-        time_basis = "utc-rfc3339",
+        time_basis = TimeBasis(Str(root, "created_at")),
     };
+
+    /// <summary>
+    /// 时间标注必须说真话。真 Gitea 跟着宿主时区返回 +08:00（2026-11-27 真跑实测），
+    /// 硬写 utc-rfc3339 会让审计里的「何时」错 8 小时。这里按时间串自己的后缀标注：
+    /// Z → utc-rfc3339；带偏移 → source-offset-rfc3339；缺失/异常 → unknown。
+    /// 时间值本身原样透传，不换算——底座不猜时区。
+    /// </summary>
+    private static string TimeBasis(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "unknown";
+        if (value.EndsWith('Z') || value.EndsWith("+00:00", StringComparison.Ordinal))
+            return "utc-rfc3339";
+        return System.Text.RegularExpressions.Regex.IsMatch(value, @"[+-]\d{2}:\d{2}$")
+            ? "source-offset-rfc3339"
+            : "unknown";
+    }
 
     private static JsonElement ParseBody(GiteaResponse response)
     {
@@ -185,6 +209,11 @@ public sealed class GiteaAdapter : IActionExecutor
     private static ActionResult Fail(string id, string code, string reason, int httpStatus = 0)
         => new(id, ActionStatuses.Failed, code, null, code,
             JsonSerializer.SerializeToElement(new { reason, http_status = httpStatus }));
+
+    /// <summary>不知道成没成——上层据此只查证、不重放。与 Fail 的区别只有 Status。</summary>
+    private static ActionResult Unknown(string id, string code, string reason)
+        => new(id, ActionStatuses.Unknown, code, null, code,
+            JsonSerializer.SerializeToElement(new { reason }));
 
     private static string? Str(JsonElement root, string name)
         => root.ValueKind == JsonValueKind.Object

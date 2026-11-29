@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentWorkbench.ActionGateway;
-using AgentWorkbench.ApplicationTests.Runtime;
 using AgentWorkbench.Erp;
 using AgentWorkbench.Gitea;
 using AgentWorkbench.LabBooking;
@@ -21,17 +20,19 @@ public sealed class CapabilityDirectoryTests
     [Fact]
     public async Task C1_三个动作域的能力都能被列举且能按名取回()
     {
-        IActionSpecRegistry[] registries =
+        // 每个域的动作数各自登记：ERP 覆盖采购到付款四个对象（PO 4 + PR 4 + PI 4 + PE 4）后从 6 变 10 → 13 → 16。
+        // 不写成「都等于同一个数」——那样接第三个对象时这条会红在一个与它无关的地方。
+        (IActionSpecRegistry Registry, int Expected)[] registries =
         [
-            new ErpActionSpecRegistry(),
-            new LabActionSpecRegistry(),
-            new GiteaActionSpecRegistry(),
+            (new ErpActionSpecRegistry(), 16),
+            (new LabActionSpecRegistry(), 4),
+            (new GiteaActionSpecRegistry(), 4),
         ];
 
-        foreach (var registry in registries)
+        foreach (var (registry, expected) in registries)
         {
             var all = await registry.ListAsync(CancellationToken.None);
-            Assert.Equal(4, all.Count);
+            Assert.Equal(expected, all.Count);
             foreach (var spec in all)
                 Assert.Same(spec, await registry.FindAsync(spec.ActionKey, CancellationToken.None));
         }

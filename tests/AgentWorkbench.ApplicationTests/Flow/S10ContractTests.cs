@@ -46,7 +46,8 @@ namespace AgentWorkbench.ApplicationTests.Flow;
 /// <b>没有直接注入写口让它失败</b>，存储侧不在这里验。</item>
 /// <item>三笔落库只验到「对话 user / assistant 消息 + runId 与 run 摘要对齐」；
 /// 动作审计（<c>ITraceSink</c>）与执行轨迹（<c>IExecutionTraceWriter</c>）的真实落库不碰。</item>
-/// <item><c>S01_01</c> 的前端编号装置 Skip 依旧挂着，本格不代替它。</item>
+/// <item>前端编号装置已补齐（2026-11-27，<c>web/tests/s01-input-id.spec.ts</c>），由 <c>S01_01</c> 自己验，
+/// 本格不代替它。</item>
 /// </list>
 ///
 /// <b>层 × 方向</b>：01–06 全在 Host（<c>AgentHub</c>）；Harness、会话仓储、SignalR 客户端、

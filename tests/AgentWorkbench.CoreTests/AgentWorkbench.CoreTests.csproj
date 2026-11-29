@@ -45,7 +45,9 @@
     <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Session\AgentWorkbench.Runtime.Session.csproj" />
     <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Tools\AgentWorkbench.Runtime.Tools.csproj" />
     <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Harness\AgentWorkbench.Runtime.Harness.csproj" />
-    <ProjectReference Include="..\AgentWorkbench.Evaluation\AgentWorkbench.Evaluation.csproj" />
     <ProjectReference Include="..\..\src\Core\Tools\AgentWorkbench.Tools.Abstractions\AgentWorkbench.Tools.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Core\Tools\AgentWorkbench.Tools.Mcp\AgentWorkbench.Tools.Mcp.csproj" />
+    <ProjectReference Include="..\..\src\Core\Tools\AgentWorkbench.Tools.Builtin\AgentWorkbench.Tools.Builtin.csproj" />
+    <ProjectReference Include="..\..\src\Core\Actions\AgentWorkbench.ActionGateway\AgentWorkbench.ActionGateway.csproj" />
   </ItemGroup>
 </Project>

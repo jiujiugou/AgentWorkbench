@@ -208,6 +208,49 @@ public sealed class GiteaConnectorTests
         Assert.False(set.QuerySpec.RequiresApproval);
     }
 
+    /// <summary>
+    /// 2026-11-27 真跑抓到的断链回归：真 Gitea 超时后，适配器必须报 Unknown 而不是 Failed，
+    /// 否则 ActionRunService 的查证分支（只在 Unknown/Timeout 上进入）不会触发。
+    /// 负控：把 MapFailure 里 timeout 分支改回 Fail → 本条红。
+    /// </summary>
+    [Fact]
+    public async Task G13_适配器超时报Unknown而不是Failed()
+    {
+        var stub = new StubGiteaTransport { DefaultResponse = new GiteaResponse(0, "", "timeout") };
+        var set = new GiteaActionSet(GiteaTestData.Configured(), stub);
+
+        var result = await set.Executor.ExecuteAsync(
+            GiteaActionSpecs.RepoQuery,
+            GiteaTestData.Req(GiteaActionSpecs.RepoQueryKey),
+            CancellationToken.None);
+
+        Assert.Equal(ActionStatuses.Unknown, result.Status);
+        Assert.Equal(GiteaErrorCodes.Timeout, result.ErrorCode);
+    }
+
+    /// <summary>
+    /// 2026-11-27 真跑抓到的时间标注回归：+08:00 不能标成 utc-rfc3339。
+    /// 这条走真投影代码（不是直接调 helper），夹具用真实例返回的偏移形态。
+    /// 负控：把 time_basis 改回硬写 utc-rfc3339 → 本条红。
+    /// </summary>
+    [Theory]
+    [InlineData("{\"created_at\":\"2026-11-27T11:56:17+08:00\",\"state\":\"open\",\"number\":1}",
+        "source-offset-rfc3339")]
+    [InlineData(GiteaTestData.IssueBody, "utc-rfc3339")]
+    public async Task G14_时间标注按实际后缀不硬写UTC(string body, string expectedBasis)
+    {
+        var stub = new StubGiteaTransport { DefaultResponse = new GiteaResponse(200, body) };
+        var set = new GiteaActionSet(GiteaTestData.Configured(), stub);
+
+        var result = await set.Executor.ExecuteAsync(
+            GiteaActionSpecs.IssueQuery,
+            GiteaTestData.Req(GiteaActionSpecs.IssueQueryKey, """{"number":1}"""),
+            CancellationToken.None);
+
+        var data = GiteaTestData.DataOf(result);
+        Assert.Contains($"\"time_basis\":\"{expectedBasis}\"", data);
+    }
+
     private static HttpResponseMessage Response(HttpStatusCode code, string body)
         => new(code) { Content = new StringContent(body) };
 

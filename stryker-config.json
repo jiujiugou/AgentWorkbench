@@ -1,0 +1,19 @@
+{
+  "stryker-config": {
+    "project": "AgentWorkbench.ActionGateway.csproj",
+    "test-projects": [
+      "tests/AgentWorkbench.ApplicationTests/AgentWorkbench.ApplicationTests.csproj"
+    ],
+    "mutate": ["**/*.cs"],
+    "mutation-level": "Standard",
+    "concurrency": 2,
+    "reporters": ["ClearText", "Progress", "Json", "Html"],
+    "thresholds": {
+      "high": 80,
+      "low": 60,
+      "break": 0
+    },
+    "additional-timeout": 30000,
+    "break-on-initial-test-failure": false
+  }
+}

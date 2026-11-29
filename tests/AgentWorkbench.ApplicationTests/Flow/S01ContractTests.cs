@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
@@ -23,9 +24,11 @@ namespace AgentWorkbench.ApplicationTests.Flow;
 /// <b>三处各说一件事，互不重复</b>：方法名 = 步骤功能；注释 = 改哪里会红 + 边界；
 /// <c>docs/运行期流程.md</c> = 为什么要有、不许留下什么、归谁。
 ///
-/// <b>测不了的不藏起来</b>：第 1 步发生在浏览器里，本仓没有可跑的前端装置，
-/// 所以它是一条 <see cref="Skip"/>。它在列表里可见、每次跑都提醒，并让 <c>stage_gate.py</c>
-/// 报 BLOCKED——「没有保障」不得伪装成「有保障」。
+/// <b>第 1 步曾经测不了，现在能测</b>：编号生成发生在浏览器（<c>web/src/stores/agent.ts</c>），
+/// 直到 2026-11-27 本仓都没有可跑的前端装置，所以 <c>S01_01</c> 是一条 Skip、<c>stage_gate.py</c>
+/// 报 BLOCKED。现在补上了 <c>web/tests/s01-input-id.spec.ts</c>（vitest + jsdom，零框架改动），
+/// <c>S01_01</c> 调它跑、退出码即判定。仍验不了的是「重试间保持不变」——
+/// 当前没有自动重发，那半句留在文档 §6.1 的缺口里，不写恒真的断言冒充它。
 ///
 /// <b>编号 07 空缺是故意的</b>：第 7 步（同连接拒绝第二次发送）按文档切点归 S02
 /// （S02「不许留下什么」里的「同连接已有生成」那一条），断言在 S02_08，本类不重复写第二份。
@@ -67,16 +70,54 @@ namespace AgentWorkbench.ApplicationTests.Flow;
 /// </summary>
 public sealed class S01ContractTests
 {
-    // [S01-01] 边界：编号生成发生在 web/src/stores/agent.ts（crypto.randomUUID），
-    // 本仓测试跑在后端，看不到浏览器行为。web/tests/*.spec.ts 是 v1 遗留（依赖 vitest，
-    // package.json 既没依赖也没 test 脚本），跑不起来。要转绿，先让它能跑。
-    [Fact(Skip = "无装置：编号生成发生在前端 ChatView，本仓没有可跑的浏览器测试环境")]
-    public void S01_01_点击时生成本次输入编号() =>
-        Assert.Fail("这一格没有装置。要转绿，先让 web/tests 能跑，再断言编号在重试间保持不变。");
+    // [S01-01] 编号生成发生在 web/src/stores/agent.ts（dispatch 里 crypto.randomUUID）。
+    // 这一格曾经是 Skip：本仓没有可跑的前端装置。2026-11-27 补上：
+    // web/tests/s01-input-id.spec.ts（vitest + jsdom），本方法调 vitest 跑它，退出码即判定。
+    //
+    // 断言的是当前真实行为：每次点击一个非空 UUID、两次输入不共用、编号随 Send 发出。
+    // 「重试间保持不变」这半句仍验不了——当前没有自动重发，见 docs/...§6.1 的 S01 缺口。
+    // 负控：把 dispatch 里的 clientMessageId 改成常量 '' 或删掉该字段 → 前端判据红，本条红。
+    [Fact]
+    public void S01_01_点击时生成本次输入编号()
+    {
+        var web = Path.Combine(RepoRoot(), "web");
+        var runner = Path.Combine(web, "node_modules", "vitest", "vitest.mjs");
+        Assert.True(
+            File.Exists(runner),
+            $"前端判据装置缺失：先 cd web && npm ci（找不到 {runner}）");
+
+        var psi = new ProcessStartInfo("node")
+        {
+            WorkingDirectory = web,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(runner);
+        psi.ArgumentList.Add("run");
+        psi.ArgumentList.Add("tests/s01-input-id.spec.ts");
+
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException("起不了 node 进程：检查 node 是否在 PATH 上");
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        Assert.True(process.ExitCode == 0,
+            $"前端判据失败（exit {process.ExitCode}）：\n{stdout}\n{stderr}");
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AgentWorkbench.slnx")))
+            dir = dir.Parent;
+        return dir?.FullName ?? throw new InvalidOperationException("找不到仓库根（AgentWorkbench.slnx）");
+    }
 
     // [S01-02] 协议契约：编号是必填字段。缺省时反序列化为 null，由 Hub 拒绝（S01_03）。
-    // 负控：删掉 ClientMessageId 属性 / 给它默认值 / 改 JSON 名字（加 JsonPropertyName 等）
-    // → 本条红。**不用 typeof(string) 判可空**：可空引用在运行时反射里仍是 string，
+    // 负控（2026-11-27 已验）：给构造器加默认值 `= ""` → 本条第三段红。
+    // 另两条未实跑、按源码推断也会红：删掉 ClientMessageId 属性 / 改 JSON 名字。
+    // **不用 typeof(string) 判可空**：可空引用在运行时反射里仍是 string，
     // 那条断言对 `string?` 同样为真，是假防护（2026-11-14 修）。
     [Fact]
     public void S01_02_把一次输入组装成请求时编号必填()

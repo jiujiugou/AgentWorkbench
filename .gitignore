@@ -55,3 +55,7 @@ docs/机制层/MAF机制层扫描.json
 docs/机制层/MAF机制层扫描.md
 docs/机制层/MAF机制层图谱.html
 tools/mcp-erpnext/.venv/
+
+# Stryker 变异报告（本地产物，不入库）
+artifacts/
+StrykerOutput/
