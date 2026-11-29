@@ -46,6 +46,7 @@
     <Project Path="tests/AgentWorkbench.ArchitectureTests/AgentWorkbench.ArchitectureTests.csproj" />
     <Project Path="tests/AgentWorkbench.ApplicationTests/AgentWorkbench.ApplicationTests.csproj" />
     <Project Path="tests/AgentWorkbench.CoreTests/AgentWorkbench.CoreTests.csproj" />
+    <Project Path="tests/AgentWorkbench.HostTests/AgentWorkbench.HostTests.csproj" />
     <Project Path="tests/AgentWorkbench.TestKit/AgentWorkbench.TestKit.csproj" />
   </Folder>
 </Solution>
