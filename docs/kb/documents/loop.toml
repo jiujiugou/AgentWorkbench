@@ -77,11 +77,11 @@ expect = "1.23.0"
 [[documents.fact]]
 claim = "循环行为回归锁 8 个方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/循环驱动.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/循环驱动.cs"
 expect = 8
 
 [[documents.fact]]
 claim = "装配判据 5 个方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/循环驱动装配.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/循环驱动装配.cs"
 expect = 5

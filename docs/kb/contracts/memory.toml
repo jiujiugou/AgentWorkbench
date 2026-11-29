@@ -14,13 +14,13 @@ impl_path = "src/Implementations/AgentWorkbench.Memory.Persistence/ChatHistory/S
 impl_symbols = ["SqliteChatHistoryProvider", "ProvideChatHistoryAsync", "StoreChatHistoryAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/HistoryDivergenceTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/HistoryDivergenceTests.cs"
 cases = ["X1_一轮带工具的对话_两个源条数不同且工具只在一个源里", "X4_指令随请求下发但不进会话历史"]
 strength = "事实锁定：一轮工具对话界面 2 条、模型 4 条；工具往返只在模型那份；指令不在落库历史"
 mutation = "把工具往返塞进界面消息 → X1 红；把指令塞进 run.Messages → X4 红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/HistoryDivergenceTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/HistoryDivergenceTests.cs"
 cases = ["X2_失败的run_界面留下孤立提问_模型历史里没有答复", "X3_删除会话_界面历史消失_模型历史留下"]
 strength = "边界锁定：只钉住现状形状（失败轮模型历史为空、删会话模型历史留下），不定义应该怎样"
 mutation = "StoreChatHistoryAsync 改成无条件下落库 → X2 红；给 chat_messages 加级联外键 → X3 红"
@@ -34,13 +34,13 @@ impl_path = "src/Implementations/AgentWorkbench.Memory.Persistence/ChatHistory/S
 impl_symbols = ["StoreChatHistoryAsync", "RequestMessages"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/HistoryDivergenceTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/HistoryDivergenceTests.cs"
 cases = ["X1_一轮带工具的对话_两个源条数不同且工具只在一个源里"]
 strength = "追加形状：RequestMessages + ResponseMessages 正好是本轮新增，不含旧历史"
 mutation = "把 StoreChatHistoryAsync 改成整份覆盖 → 第二轮后历史只剩最后一轮，X1 条数红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/HistoryProviderProbeTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/HistoryProviderProbeTests.cs"
 cases = ["H1"]
 strength = "实测探针：一轮 run 结束时工具调用与结果都已在历史里，是不开逐轮强制落库的依据"
 mutation = "让 provider 只存 RequestMessages 不存 ResponseMessages → 探针读不到工具结果，红"
@@ -54,13 +54,13 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Session/SessionRunGate.cs"
 impl_symbols = ["ISessionRunGate", "TryAcquireAsync", "Handle"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Session/SessionRunGateTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Session/SessionRunGateTests.cs"
 cases = ["G1_同一会话只能有一个持有者_释放后可重抢", "G2_不同会话可以同时持有", "G3_重复释放不影响后来的持有者"]
 strength = "纯闸逻辑：占用/让位/会话隔离/重复释放幂等；G3 的 _released 守卫负控实测过"
 mutation = "TryAcquireAsync 恒返回句柄 → G1 红；字典键改常量 → G2 红；去掉 _released → G3 红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Session/SessionRunGateTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Session/SessionRunGateTests.cs"
 cases = ["G4_会话被占用时_run返回session_busy而不执行", "G5_会话被占用时_流式入口只产出一个session_busy事件"]
 strength = "两个入口的拒绝语义：RunId=0 不落轨迹；流式产事件不抛异常"
 mutation = "删掉 RunAsync 抢闸分支 → 走到空依赖抛异常，G4 红；流式改成抛异常 → G5 红"
@@ -74,7 +74,7 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Session/MemoryScopeAccessor
 impl_symbols = ["IMemoryScopeAccessor", "AsyncLocalMemoryScopeAccessor", "Begin"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Session/MemoryScopeAccessorTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Session/MemoryScopeAccessorTests.cs"
 cases = ["S1_Begin期间有值_释放后回到null", "S2_嵌套按栈恢复", "S3_重复Dispose不破坏外层", "S4_并发run的作用域互不串"]
 strength = "纯作用域逻辑：嵌套恢复、幂等释放、并发隔离；S4 是「用 AsyncLocal 而非字段」的直接证据"
 mutation = "Dispose 直接置 null → S2 红；去掉 Interlocked → S3 红；换成私有字段 → S4 两条都变同一 id，红"
@@ -113,13 +113,13 @@ impl_path = "src/Implementations/AgentWorkbench.Memory.Persistence/SqliteLongTer
 impl_symbols = ["RememberAsync", "RecallAsync", "CandidateK"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/LongTermMemoryTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/LongTermMemoryTests.cs"
 cases = ["L1_同作用域同覆盖键写两次_只留一条且标识与使用次数沿用", "L2_不带覆盖键的写入_每次都新增一条", "L10_候选上限真的截断取库条数"]
 strength = "结构化语义：覆盖只更新内容列、无键每次新增、CandidateK 截断取库（不是注入条数）"
 mutation = "UPSERT 改成先删后插 → L1 红；拿 content 当去重键 → L2 红；LIMIT 恒默认 → L10 红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/LongTermMemoryTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/LongTermMemoryTests.cs"
 cases = ["L11_召回回写使用次数与最后使用时间"]
 strength = "回写使用次数与最后使用时间；写失败不阻断召回是代码层语义（Touch 后返回对象按命中补统计）"
 mutation = "删掉 TouchAsync 调用 → 仓储里 use_count 停在 0，L11 红"
@@ -136,13 +136,13 @@ impl_path = "src/Implementations/AgentWorkbench.Memory.Persistence/MemoryRetenti
 impl_symbols = ["MemoryRetentionService", "SweepOnceAsync", "PurgeExpiredAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/MemoryRetentionTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/MemoryRetentionTests.cs"
 cases = ["R1_过期会话行被清_未过期与不过期的都保留", "R2_过保留期的记忆行被真删_未过期的保留", "R3_关掉会话TTL时不清会话行"]
 strength = "直接查仓储而非查召回——证明行真被删；TTL 关时不扫会话行"
 mutation = "DeleteExpiredAsync 的 <= 改 < → R1 边界行红；不调 PurgeExpiredAsync → R2 红；去掉 TTL>0 守卫 → R3 红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/LongTermMemoryTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/LongTermMemoryTests.cs"
 cases = ["L7_过保留期的记忆不再被召回"]
 strength = "读路径过滤：过保留期的记忆不进召回候选（与后台清理是两件事，各自有判据）"
 mutation = "去掉查询里的 expires_at 过滤 → L7 红"

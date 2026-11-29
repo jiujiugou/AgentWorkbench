@@ -61,10 +61,10 @@ path = "src/Implementations/AgentWorkbench.Memory.Persistence/MemoryRetentionSer
 symbols = ["SweepOnceAsync"]
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/HistoryDivergenceTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/HistoryDivergenceTests.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Session/SessionRunGateTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Session/SessionRunGateTests.cs"
 
 # ── 配置口径：读 appsettings 对账，不在文档里抄一份
 [[documents.fact]]
@@ -149,30 +149,30 @@ expect = "10.10.0"
 [[documents.fact]]
 claim = "两个历史源分离 4 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/HistoryDivergenceTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/HistoryDivergenceTests.cs"
 expect = 4
 
 [[documents.fact]]
 claim = "长期记忆 11 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/LongTermMemoryTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/LongTermMemoryTests.cs"
 expect = 11
 
 [[documents.fact]]
 claim = "保留期清理 3 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Memory/Persistence/MemoryRetentionTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/MemoryRetentionTests.cs"
 expect = 3
 
 [[documents.fact]]
 claim = "会话互斥 6 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Session/SessionRunGateTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Session/SessionRunGateTests.cs"
 expect = 6
 
 [[documents.fact]]
 claim = "记忆作用域 5 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Session/MemoryScopeAccessorTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Session/MemoryScopeAccessorTests.cs"
 expect = 5
 

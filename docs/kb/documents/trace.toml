@@ -111,10 +111,10 @@ symbols = [
 # ── 判据：内核侧用例 + 记录形状与表结构的对照
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹与观测.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Engineering/Observability/轨迹与观测.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹落库迁移.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Engineering/Observability/轨迹落库迁移.cs"
 
 # ── 依赖基线：附录 A 说「版本以工程文件为准」，这里对账
 [[documents.fact]]
@@ -135,11 +135,11 @@ expect = "1.23.0"
 [[documents.fact]]
 claim = "内核侧判据 14 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹与观测.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Engineering/Observability/轨迹与观测.cs"
 expect = 14
 
 [[documents.fact]]
 claim = "记录形状与表结构的对照 2 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Engineering/Observability/轨迹落库迁移.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Engineering/Observability/轨迹落库迁移.cs"
 expect = 2

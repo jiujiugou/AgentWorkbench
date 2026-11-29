@@ -621,11 +621,11 @@ def self_test() -> int:
     # 事实对账不是恒真：同一个文件，正确 expect 过、错误 expect 必须失败
     # 期望值不写死：用例数会随文档重组变化，写死会让自检自己漂成恒红。
     # 这里读实际方法数，只验证 check_fact 确实在比较而不是恒过/恒红。
-    fixture = ROOT / "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
+    fixture = ROOT / "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/Safety/ToolPolicyTests.cs"
     actual = len(re.findall(r"\[Fact\]|\[Theory\]", fixture.read_text(encoding="utf-8")))
     good = {
         "check": "test-count",
-        "path": "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs",
+        "path": "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/Safety/ToolPolicyTests.cs",
         "expect": actual,
     }
     bad = dict(good, expect=actual + 999)
@@ -689,7 +689,7 @@ def self_test() -> int:
     if check_contract(with_status) is None:
         ok = False
 
-    s04 = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
+    s04 = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/Safety/ToolPolicyTests.cs"
     good_case = dict(base, evidence=[{"kind": "test", "path": s04, "cases": ["精确名匹配且区分大小写"]}])
     print(f"  契约用例真的存在 -> {check_contract(good_case) or 'PASS'}（期望 PASS）")
     if check_contract(good_case) is not None:

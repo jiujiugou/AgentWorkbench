@@ -18,15 +18,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # 判据住在哪个测试项目，由「这一格归哪一侧」决定，不按项目大小分。
-# 内核格（Runtime.*）→ CoreTests；宿主格（Hub）→ ApplicationTests。
+# 内核格（Runtime.*）→ UnitTests/Core；宿主格（Hub）→ UnitTests/Host；流程格仍在 ApplicationTests/Flow。
 # 加新格时**必须**在这里登记，否则会落到默认项目、报 0 条 BLOCKED——那种「找不到」必须显形。
-CORE = ROOT / "tests" / "AgentWorkbench.CoreTests" / "AgentWorkbench.CoreTests.csproj"
+CORE = ROOT / "tests" / "AgentWorkbench.UnitTests" / "AgentWorkbench.UnitTests.csproj"
 HOST = ROOT / "tests" / "AgentWorkbench.ApplicationTests" / "AgentWorkbench.ApplicationTests.csproj"
 PROJECTS = {
     "S01": HOST,   # 入口契约：AgentHub
     "S02": HOST,   # 身份与会话：AgentHub
     "S03": HOST,   # 组上下文：Harness
-    "S04": HOST,   # 模型决策：流程验收，与其余 Sxx 同处；模块级单测在 CoreTests
+    "S04": HOST,   # 模型决策：流程验收，与其余 Sxx 同处；模块级单测在 UnitTests/Core
 }
 DEFAULT_PROJECT = HOST
 

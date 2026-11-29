@@ -40,28 +40,28 @@ type = "test"
 path = "tests/AgentWorkbench.ArchitectureTests/副作用出口门禁.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/Safety/ToolPolicyTests.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolApprovalPolicyTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/Safety/ToolApprovalPolicyTests.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCatalogTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/ToolCatalogTests.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/ToolExecutionPipelineTests.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCallGuardChatClientTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/ToolCallGuardChatClientTests.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/McpToolCapabilityTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Mcp/McpToolCapabilityTests.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/ToolCallTimeoutTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Mcp/ToolCallTimeoutTests.cs"
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/ToolFailureClassifierTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Mcp/ToolFailureClassifierTests.cs"
 
 # ── 配置口径：读 appsettings 对账，不在文档里抄一份
 [[documents.fact]]
@@ -141,49 +141,49 @@ expect = "2.4.0"
 [[documents.fact]]
 claim = "ToolPolicy 有 9 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/Safety/ToolPolicyTests.cs"
 expect = 9
 
 [[documents.fact]]
 claim = "ToolApprovalPolicy 有 5 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolApprovalPolicyTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/Safety/ToolApprovalPolicyTests.cs"
 expect = 5
 
 [[documents.fact]]
 claim = "ToolCatalog 有 6 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCatalogTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/ToolCatalogTests.cs"
 expect = 6
 
 [[documents.fact]]
 claim = "ToolExecutionPipeline 有 46 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolExecutionPipelineTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/ToolExecutionPipelineTests.cs"
 expect = 46
 
 [[documents.fact]]
 claim = "ToolCallGuardChatClient 有 5 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/Tools/ToolCallGuardChatClientTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Tools/ToolCallGuardChatClientTests.cs"
 expect = 5
 
 [[documents.fact]]
 claim = "McpToolCapability 有 2 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/McpToolCapabilityTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Mcp/McpToolCapabilityTests.cs"
 expect = 2
 
 [[documents.fact]]
 claim = "ToolCallTimeout 有 4 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/ToolCallTimeoutTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Mcp/ToolCallTimeoutTests.cs"
 expect = 4
 
 [[documents.fact]]
 claim = "ToolFailureClassifier 有 4 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Tools/Mcp/ToolFailureClassifierTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Mcp/ToolFailureClassifierTests.cs"
 expect = 4
 
 [[documents.fact]]

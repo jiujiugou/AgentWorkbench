@@ -26,7 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="AgentWorkbench.CoreTests" />
+    <InternalsVisibleTo Include="AgentWorkbench.UnitTests" />
     <InternalsVisibleTo Include="AgentWorkbench.ApplicationTests" />
   </ItemGroup>
 </Project>

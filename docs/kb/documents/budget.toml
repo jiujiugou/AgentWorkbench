@@ -53,7 +53,7 @@ path = "src/Core/Foundation/AgentWorkbench.Shared/Execution/AgentRunStatus.cs"
 symbols = ["IterationLimit", "LoopDetected", "BudgetExceeded"]
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 
 # ── 配置口径：读 appsettings 对账，不在文档里抄一份
 [[documents.fact]]
@@ -88,17 +88,17 @@ expect = 0
 [[documents.fact]]
 claim = "守卫判定 17 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 expect = 17
 
 [[documents.fact]]
 claim = "缺口（超时真取消、状态码配对）4 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/ExecutionControlGapTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/ExecutionControlGapTests.cs"
 expect = 4
 
 [[documents.fact]]
 claim = "循环驱动装配判据 5 个测试方法"
 check = "test-count"
-path = "tests/AgentWorkbench.CoreTests/Runtime/循环驱动装配.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/循环驱动装配.cs"
 expect = 5

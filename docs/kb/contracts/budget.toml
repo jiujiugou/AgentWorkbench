@@ -14,19 +14,19 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.ExecutionControl/AgentRunGu
 impl_symbols = ["InspectCompletion"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 cases = ["迭代预算跑满时收尾带iteration_limit"]
 strength = "流程层：被逼出来的文本仍给出停因，且与正常收尾分开"
 mutation = "把 InspectCompletion 的停因改成 Succeeded → S09_02 红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 cases = ["跑满迭代_必须记_iteration_limit", "未跑满就收口_不得判为截断", "一次工具都没调用_谈不上一轮跑满"]
 strength = "纯判定层：含两条绿对照，防「恒返回停因」的假绿"
 mutation = "InspectCompletion 的 `< MaxIterations - 1` 改成 `<=`；或删掉 `_lastIteration < 0` 的提前返回"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/ExecutionControlGapTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/ExecutionControlGapTests.cs"
 cases = ["三种终止判定的状态与归类码一一配对且都不是成功"]
 strength = "词表层：状态与归类码配对，且三种停都不是 Succeeded"
 mutation = "把任一判定路径的 Status 写成 Succeeded，或 Code 换成别的词表常量"
@@ -40,13 +40,13 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.ExecutionControl/AgentExecu
 impl_symbols = ["ExecuteAsync", "AgentRunTimeoutException"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/ExecutionControlGapTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/ExecutionControlGapTests.cs"
 cases = ["超时是真取消_动作内部能观察到令牌被取消", "调用方取消也穿透_动作同样能观察到"]
 strength = "代码层：观察点在动作内部（非真工具）；第二条是绿对照，证明确实链了令牌"
 mutation = "ExecuteAsync 改成外层 Task.WhenAny 等待后放弃、不链 linked CTS → 第一条红；丢掉调用方令牌 → 第二条红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 cases = ["正常路径不产生停因"]
 strength = "绿对照：正常路径不得凭空出现停因"
 mutation = "让 InspectCompletion 不看轮次恒返回停因 → S09_05 红"
@@ -60,13 +60,13 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.ExecutionControl/AgentRunGu
 impl_symbols = ["DetectLoop"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 cases = ["重复调用到上限时强制收口且带归类码", "夹了别的调用时重复计数重来"]
 strength = "流程层：第 3 次调用在发出前挡下；夹别的调用时计数重来"
 mutation = "DetectLoop 恒返回 null → S09_01 红；else 分支从「重置为 1」改成继续累加 → S09_06 红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 cases = ["连续同参第三次_在发出前就停", "中间夹了别的调用_重复计数重来", "重复检测关闭时不判循环"]
 strength = "纯判定层：含关闭态绿对照"
 mutation = "去掉指纹比较；或把指纹改成只记工具名；或去掉 `<= 0` 的关闭判断"
@@ -80,13 +80,13 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.ExecutionControl/AgentRunGu
 impl_symbols = ["DetectBudgetOverage"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 cases = ["预算耗尽时强制收口且带归类码"]
 strength = "流程层：本地递增用量替身，不是真实模型计量"
 mutation = "把 DetectBudgetOverage 的达标判断去掉 → S09_03 红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 cases = ["token预算_按本run起点快照计算", "token预算为0_不判"]
 strength = "纯判定层：证明用的是读数减基线，且零为关闭"
 mutation = "把「读数 − 基线」改成直接读累计值；或去掉 `<= 0` 的关闭判断"
@@ -100,7 +100,7 @@ impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.ExecutionControl/AgentRunGu
 impl_symbols = ["InspectToolCall"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Runtime/ExecutionControl/AgentRunGuardTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/ExecutionControl/AgentRunGuardTests.cs"
 cases = ["重复调用到上限时强制收口且带归类码", "预算耗尽时强制收口且带归类码"]
 strength = "流程层：执行体调用次数为 0、轨迹末条带归类码；无异常抛出"
 mutation = "守卫命中改成抛异常 → 两条都会被框架当工具失败，红"

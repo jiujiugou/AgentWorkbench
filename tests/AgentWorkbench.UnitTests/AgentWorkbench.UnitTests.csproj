@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 全仓单元测试：一个被测类一个文件，目录镜像 src/ 的位置。
+       不按流程、不按层级分项目——「这个测试测谁」由目录位置回答，不由项目名回答。
+
+       目录约定（与 src/ 一一对应，新增测试按被测类在 src/ 的位置放）：
+         Core/Actions            ↔ src/Core/Actions/AgentWorkbench.ActionGateway
+         Core/Runtime/Tools      ↔ src/Core/Runtime/AgentWorkbench.Runtime.Tools
+         Core/Memory/Persistence ↔ src/Implementations/AgentWorkbench.Memory.Persistence
+         Host/Actions            ↔ src/Host/AgentWorkbench.Webapi/Actions
+
+       ⚠ 合并 CoreTests 与 HostTests 后，原先靠项目引用表达的那条边界
+       （「内核测试不得引用 Host / Domains / Webapi」）不再由 csproj 守住。
+       补偿在 tests/AgentWorkbench.ArchitectureTests/单元测试边界门禁.cs：
+       它扫本项目的文件，Core/ 目录下出现 Host / Domains 的 using 即红。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentWorkbench.UnitTests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtools</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Moq" Version="4.20.72" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.FileProviders.Abstractions" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Agents.AI.Workflows" Version="1.23.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentWorkbench.TestKit\AgentWorkbench.TestKit.csproj" />
+    <!-- Core -->
+    <ProjectReference Include="..\..\src\Core\Foundation\AgentWorkbench.Shared\AgentWorkbench.Shared.csproj" />
+    <ProjectReference Include="..\..\src\Core\Ports\AgentWorkbench.Ports.csproj" />
+    <ProjectReference Include="..\..\src\Core\Actions\AgentWorkbench.ActionGateway\AgentWorkbench.ActionGateway.csproj" />
+    <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.ExecutionControl\AgentWorkbench.Runtime.ExecutionControl.csproj" />
+    <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Context\AgentWorkbench.Runtime.Context.csproj" />
+    <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Model\AgentWorkbench.Runtime.Model.csproj" />
+    <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Session\AgentWorkbench.Runtime.Session.csproj" />
+    <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Tools\AgentWorkbench.Runtime.Tools.csproj" />
+    <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Harness\AgentWorkbench.Runtime.Harness.csproj" />
+    <ProjectReference Include="..\..\src\Core\Tools\AgentWorkbench.Tools.Abstractions\AgentWorkbench.Tools.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Core\Tools\AgentWorkbench.Tools.Mcp\AgentWorkbench.Tools.Mcp.csproj" />
+    <ProjectReference Include="..\..\src\Core\Tools\AgentWorkbench.Tools.Builtin\AgentWorkbench.Tools.Builtin.csproj" />
+    <!-- Implementations（Core 的实现侧，属内核单元） -->
+    <ProjectReference Include="..\..\src\Implementations\AgentWorkbench.Persistence\AgentWorkbench.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Implementations\AgentWorkbench.Memory.Persistence\AgentWorkbench.Memory.Persistence.csproj" />
+    <!-- Host -->
+    <ProjectReference Include="..\..\src\Host\AgentWorkbench.Webapi\AgentWorkbench.Webapi.csproj" />
+  </ItemGroup>
+</Project>

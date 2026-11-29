@@ -18,7 +18,7 @@ strength = "流程级：真实网关加计数执行体，零调用是数出来�
 mutation = "把网关改成拒绝后仍继续下一道，或让网关自己调用执行体 → 对应用例变红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Actions/FailClosedActionGatewayTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/FailClosedActionGatewayTests.cs"
 cases = ["四道全过时四条轨迹按序齐全且结论非空", "规格未注册时审计记为拒绝并带上拒绝码", "业务规则拒绝时理由落进审计轨迹"]
 strength = "模块级：同一网关直连三类注入件，断言四条轨迹的阶段序列与各自的结论串。补的是 S06 没管的一侧——S06 数调用次数，这里看轨迹本身说不说得清（空结论等于审计五字段里的归因丢了）"
 mutation = "把任一格的断言串（deny / gateway passed / 业务规则理由）改成空串 → 对应用例变红（2026-11-26 变异实测，三处各红一条）"
@@ -64,7 +64,7 @@ strength = "模块级：同一风险档位下审批结论不同，证明审批�
 mutation = "把挂起判断改回按副作用，或改成按风险等级 → 用例变红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.CoreTests/Actions/ActionRunServiceTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/ActionRunServiceTests.cs"
 cases = ["挂起后的待办能把提交时的请求原样取回", "校验未通过的请求不会被挂起", "挂起时审计记下待审结论而不是空轨迹"]
 strength = "模块级：挂起时执行体是一个被调用就抛的桩，所以「挂起期间零调用」是抛出来的而不是数出来的；同时验挂起写的快照能被原样取回（取不回则审批页永久挂单）"
 mutation = "把挂起时的快照编码换成空串 → 第一条红（取回为 null）；跳过四道校验直接挂起 → 第二条红；待审轨迹结论置空 → 第三条红（2026-11-26 变异实测）"
