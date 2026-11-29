@@ -20,10 +20,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs" / "core"
+CATALOG = ROOT / "docs" / "S系列-功能与验收.md"
 FLOW = ROOT / "tests" / "AgentWorkbench.ApplicationTests" / "Flow"
 
 REF = re.compile(r"S(\d{2})\s*的\s*([\d\s、,，\-–—]+)")
 CS = re.compile(r"`([^`\s]+\.cs)\b(?!proj)")
+# 方法声明行：数每格方法数用。只认声明，不认调用处（调用带括号）。
+DECL = re.compile(r"public\s+(?:async\s+)?(?:Task|void)\s+S\d{2}_\d{2}_[^\s\(]+\s*\(")
 SRC = ROOT / "src"
 TESTS = ROOT / "tests"
 
@@ -55,6 +58,70 @@ def method_exists(s: str, n: int) -> bool:
         return False
     text = path.read_text(encoding="utf-8")
     return re.search(rf"S{s}_{n:02d}_", text) is not None
+
+
+def all_flow_methods() -> set[str]:
+    """从十格源码抽全部 Sxx_NN_名字，作为「真实存在的小步骤」全集。
+    只认方法声明行（public async Task/void 开头），不认调用处——否则 `S08_02_x(...)` 这种
+    带括号的调用会混进来，造成「源码有小步骤未登记」的假红。"""
+    found: set[str] = set()
+    decl = re.compile(r"public\s+(?:async\s+)?(?:Task|void)\s+(S\d{2}_\d{2}_[^\s\(]+)\s*\(")
+    for path in FLOW.glob("S*ContractTests.cs"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            m = decl.search(line)
+            if m:
+                found.add(m.group(1))
+    return found
+
+
+def source_grid_counts() -> dict[str, int]:
+    """每格源码里的方法数。"""
+    counts: dict[str, int] = {}
+    for path in FLOW.glob("S*ContractTests.cs"):
+        grid = path.name[:3]
+        counts[grid] = sum(1 for line in path.read_text(encoding="utf-8").splitlines() if DECL.search(line))
+    return counts
+
+
+def catalog_grid_counts() -> dict[str, int]:
+    """从总览表抽每格登记的「方法」数（格、验什么、入口→出口、用例、方法、状态）。
+    方法名不转录进文档——源码是事实源。这里只核对数量：加了测试忘了改数，就红。"""
+    counts: dict[str, int] = {}
+    if not CATALOG.exists():
+        return counts
+    for line in CATALOG.read_text(encoding="utf-8").splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [c.strip().strip("*").strip() for c in line.strip().strip("|").split("|")]
+        if not cells or not re.fullmatch(r"S\d{2}", cells[0]):
+            continue
+        nums = [int(c) for c in cells if c.isdigit()]
+        # 两个纯数字列：用例、方法。
+        if len(nums) >= 2:
+            counts[cells[0]] = nums[1]
+    return counts
+
+
+def check_catalog() -> list[str]:
+    """核对每格方法数与源码一致。不核对方法名——名字在源码里，抄进文档只会多一处副本。"""
+    if not CATALOG.exists():
+        return []
+
+    real = source_grid_counts()
+    listed = catalog_grid_counts()
+    misses: list[str] = []
+
+    for grid in sorted(set(real) | set(listed)):
+        if grid not in listed:
+            misses.append(f"{CATALOG.name}  总览表缺 {grid}")
+        elif grid not in real:
+            misses.append(f"{CATALOG.name}  总览表有 {grid}，但源码没有 S{grid[1:]}ContractTests.cs")
+        elif listed[grid] != real[grid]:
+            misses.append(
+                f"{CATALOG.name}  {grid} 方法数 文档 {listed[grid]} / 源码 {real[grid]}")
+
+    print(f"{CATALOG.name}: 方法名不转录（源码 {len(all_flow_methods())} 个），只核对每格方法数")
+    return misses
 
 
 def find_cs(ref: str) -> list[Path]:
@@ -101,6 +168,9 @@ def main() -> int:
                 print(f"{md.name}:{lineno}  {short:<30} -> {len(hits)} 处 {status}")
                 if not hits:
                     misses.append(f"{md.name}:{lineno}  找不到文件 {name}")
+
+    # S 系列文档的小步骤双向核对
+    misses.extend(check_catalog())
 
     print(f"\n引用 {total_refs} 处")
     if misses:

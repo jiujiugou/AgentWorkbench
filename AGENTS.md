@@ -31,7 +31,7 @@
 | 种子账号           | `Program.cs` 的 `SeedDemoIdentityAsync`                                         |
 | 当前校准点是否过期      | `git log b4d5f2c..HEAD --oneline`                                              |
 
-`scripts/contract_matrix.py`、`scripts/schema_dump.py` 是现成的事实生成脚本；优先扩它们，不要手写结果表格。
+文档与契约的对照矩阵用 `python scripts/kb_check.py --list` 现算，不要手写结果表格；`scripts/schema_dump.py` 是现成的结构导出脚本，需要看库结构时扩它。
 
 ## 2. 定位（判断，不是能力清单）
 
@@ -61,9 +61,10 @@
 4. 状态位写 **commit hash**，不写裸日期。日期可以被改而不改正文，hash 不能；hash 只作审计线索，不作保证。
 5. 文档按 **tutorial / how-to / reference / explanation** 分开；reference 交给脚本生成或指向命令，explanation 手写且很少变。混在一篇里是最常见的失败形态。
 6. 改完跑一次测试。`DocsHygieneTests` 只校验 `docs/` 的**格式卫生**（状态位、相对链接、不重定义写法）；**通过它不等于文档与代码一致**，别拿绿灯当事实核对。
-7. 新增边界时**扩展 `ActionGateway/DomainSwapAc01Tests.cs`**，不要新建「检查文档有没有标题」这类门禁，也不要重建 `ArchitectureTests`（项目已空）。失败信息必须点名**被违反的那条边**，而不是「缺标签」。
+7. 新增边界时**扩展 `ActionGateway/DomainSwapAc01Tests.cs`**，不要新建「检查文档有没有标题」这类门禁。结构约束（引用方向、业务禁词、唯一副作用出口）才放 `ArchitectureTests`，那里扫源码、是弱一档——守得住「有没有写」，守不住「写得对不对」。失败信息必须点名**被违反的那条边**，而不是「缺标签」。
 8. 每写一条新能力，先问「有没有能变红的负控」；没有就不写。
 9. **改完代码跑一次 `python scripts/kb_check.py --impact <改动的源码路径>`**：它读 `docs/kb/documents/*.toml`（一份文档一个文件），告诉你该核对哪份文档、关联哪些契约（含缺口）、证据是否还在。这是提醒不是门禁；watch 映射只写在 TOML 里，不在文档或脚本里复制第二份。
+   **问「这条承诺去哪确认」就跑 `python scripts/kb_check.py --where <契约ID>`**：一次列出文档节、实现符号、每条测试证据的用例名与强度、以及缺口。契约 ID 是名字，文件位置可变；不要靠翻目录找落点。
 10. 文档结构检查（D1–D4）真身是 `DocsHygieneTests`，跑 `dotnet test ... --filter FullyQualifiedName~DocsHygieneTests`；口径漂移跑 `python scripts/doc_consistency_check.py`（WARN 需人裁决，**禁止拿数量当质量分**）。`docs/kb/**/*.toml` 只存关系、证据指针与**带 expect 的事实声明**，**不存 status**——验证结果是跑出来的，不是写进去的。
 11. **提交前跑 `./scripts/ci.sh`**（或 `--fast`，约 25 秒）：编译 → 全部测试 → `kb_check` 对账 → 引用漂移 → 口径漂移。它认得 5 条已知红（`KNOWN_REDS`），**只对名单外的红判失败**；修好一条就从名单删一行，别把新红直接加进去当"预期"。
 12. **core 文档按「生命周期」组织，不按主题罗列**。两种形态，整篇择一、不得混用：

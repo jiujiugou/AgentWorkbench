@@ -4,7 +4,9 @@
 它只做三件事：
 1. 校验元数据本身没坏：文档 / 证据 / 符号 / 事实 / 契约用例都还对得上真实仓库。
 2. --impact：给一个改动路径，按 doc-map 的 watch 列出该核对哪份文档、关联哪些契约、有哪些事实要复核。
-3. --self-test：证明上面的判断不是空壳。
+3. --where：给一个契约 ID，一次列出它的全部落点（文档节 / 实现符号 / 每条测试证据 / 缺口）。
+   这是「这条承诺去哪确认」的唯一入口——名字就是契约 ID，不用再翻多个文件猜。
+4. --self-test：证明上面的判断不是空壳。
 
 事实对账（fact）支持三种 check：
 - json      ：读 appsettings 一类 JSON，按冒号路径取值，比对 expect / expect_count / expect_contains
@@ -22,6 +24,7 @@
     python scripts/kb_check.py                 # 全量校验元数据
     python scripts/kb_check.py --impact PATH   # 改了某文件，输出影响报告
     python scripts/kb_check.py --list          # 列出 doc-map / invariants / 事实
+    python scripts/kb_check.py --where TOOL-EXCLUSIVE-001  # 这条承诺去哪确认
     python scripts/kb_check.py --self-test
 """
 
@@ -293,6 +296,161 @@ def contract_doc_registered(c: dict, doc_paths: set[str]) -> str | None:
     return f"{c.get('id')} 声称所在文档未登记在 documents/：{c.get('document')}"
 
 
+OPEN_TAGS = ("条件", "决定", "缺口")
+
+def check_open_questions(doc: Path) -> list[str]:
+    """未决节的每条必须带类型标记；[决定] 还必须写「默认」。
+
+    三类不是一类：条件是「将来成立才要重看」，决定是「等拍板」，缺口是「承诺了没证据」。
+    混在一节里读，都像欠账——这正是「每篇都有没解决的问题、所以永远做不完」的来源。
+    规则与 docs/文档模板.md 一致。
+    """
+    if not doc.is_file():
+        return []
+    lines = doc.read_text(encoding="utf-8").split("\n")
+    starts = [i for i, l in enumerate(lines) if l.startswith("## ") and "未决" in l]
+    if not starts:
+        return []
+    a = starts[0]
+    b = len(lines)
+    for j in range(a + 1, len(lines)):
+        if lines[j].startswith("## "):
+            b = j
+            break
+
+    items = []  # [行号, 首行, 整段]
+    cur = None
+    for i in range(a, b):
+        line = lines[i]
+        if re.match(r"^\d+\.\s", line):
+            if cur:
+                items.append(cur)
+            cur = [i + 1, line, line]
+        elif re.match(r"^[-*]\s+\[", line):
+            if cur:
+                items.append(cur)
+            cur = [i + 1, line, line]
+        elif cur is not None and line.strip() and not line.startswith("#"):
+            cur[2] += " " + line.strip()
+        elif cur is not None and not line.strip():
+            items.append(cur)
+            cur = None
+    if cur:
+        items.append(cur)
+
+    problems = []
+    for lineno, head, whole in items:
+        m = re.match(r"^(?:\d+\.|[-*])\s+\[([^\]]+)\]", head)
+        if not m:
+            problems.append(
+                f"{doc.name} 第 {lineno} 行未决条目缺类型标记（应为 [条件] / [决定] / [缺口]）")
+            continue
+        tag = m.group(1)
+        if tag not in OPEN_TAGS:
+            problems.append(
+                f"{doc.name} 第 {lineno} 行标记 [{tag}] 不合法，只允许 [条件] / [决定] / [缺口]")
+        elif tag == "决定" and "默认" not in whole:
+            problems.append(
+                f"{doc.name} 第 {lineno} 行 [决定] 没写「默认：…」——不定的时候系统按什么跑，必须写出来")
+    return problems
+
+
+
+PLAN_STATES = ("未验", "已知缺陷", "待定", "已关闭")
+
+
+def check_plans() -> list[str]:
+    """docs/plans/P*.md 的格式：状态合法；「未验」的必须写清试过什么。
+
+    「试过什么」是让失败也有落点：一次真跑失败如果不落纸，下次还会从零试起。
+    没试过就写「尚未尝试」——空着和没试过是两件事，混在一起就分不清是忘了还是没机会。
+    """
+    problems = []
+    plans_dir = ROOT / "docs" / "plans"
+    if not plans_dir.is_dir():
+        return problems
+    for p in sorted(plans_dir.glob("P*.md")):
+        text = p.read_text(encoding="utf-8")
+        m = re.search(r"\*\*状态\*\*：\s*([^\s｜|]+)", text)
+        if not m:
+            problems.append(
+                f"{p.name} 缺 **状态**：…（应为 {' / '.join(PLAN_STATES)}）")
+            continue
+        state = m.group(1)
+        if state not in PLAN_STATES:
+            problems.append(
+                f"{p.name} 状态「{state}」不合法，只允许 {' / '.join(PLAN_STATES)}")
+            continue
+        if state != "未验":
+            continue
+        sec = re.search(r"^## 试过什么\s*$\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+        if not sec:
+            problems.append(
+                f"{p.name} 状态是「未验」，必须有 ## 试过什么：写清试过什么、为什么不成；没试过就写「尚未尝试」")
+            continue
+        body = [ln.strip() for ln in sec.group(1).split("\n") if ln.strip()]
+        if not body:
+            problems.append(
+                f"{p.name} 的 ## 试过什么 是空的：要么写日期和结果，要么写「尚未尝试」")
+            continue
+        if any("尚未尝试" in ln for ln in body):
+            continue
+        for ln in body:
+            if not re.match(r"^-\s+\d{4}-\d{2}-\d{2}\s", ln):
+                problems.append(
+                    f"{p.name} 「试过什么」每条要以 `- YYYY-MM-DD ` 开头：{ln[:24]}")
+    return problems
+
+
+def impact_staged() -> int:
+    """本次暂存改动的文档影响汇总。pre-commit 用，只提醒不拦。"""
+    import subprocess
+
+    r = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+        cwd=ROOT, capture_output=True, text=True)
+    files = [f.strip().replace("\\", "/") for f in r.stdout.split("\n") if f.strip()]
+    if not files:
+        print("影响报告：本次暂存没有文件改动。")
+        return 0
+
+    doc_map = load_documents()
+    contracts = load_contracts()
+    hits: dict[str, list[str]] = {}
+    for f in files:
+        norm = f.lstrip("./")
+        for d in doc_map:
+            if any(match_watch(norm, w) for w in d.get("watch", [])):
+                hits.setdefault(d.get("path", ""), []).append(norm)
+
+    print("影响报告")
+    print("-" * 40)
+    print(f"本次暂存 {len(files)} 个文件，命中 {len(hits)} 份文档的 watch\n")
+    if not hits:
+        print("没有文档的 watch 命中这些改动。")
+        return 0
+
+    touched = {f.lstrip("./") for f in files}
+    stale = []
+    for path in sorted(hits):
+        print(path)
+        for x in sorted(set(hits[path])):
+            print(f"    改动：{x}")
+        cs = [c.get("id", "") for c in contracts if c.get("document") == path]
+        if cs:
+            print(f"    契约：{', '.join(cs)}")
+        if path not in touched:
+            stale.append(path)
+        print()
+
+    if stale:
+        print("提示：以下文档的 watch 命中了本次改动，但这次没碰它——")
+        for s in stale:
+            print(f"      {s}")
+        print("      不是必须改，但要确认一次「它现在说的还成立吗」。")
+    return 0
+
+
 def validate() -> int:
     doc_map = load_documents()
     contracts = load_contracts()
@@ -323,6 +481,9 @@ def validate() -> int:
                 print(f"FAIL {fact.get('claim', '')} → {why}")
                 print(f"     FIX：核对 {fact.get('path')}；别为了变绿改 expect，先判断是事实变了还是文档过时")
                 bad += 1
+        for why in check_open_questions(ROOT / dpath):
+            print(f"FAIL {why}")
+            bad += 1
 
     for c in contracts:
         why = check_contract(c)
@@ -336,6 +497,10 @@ def validate() -> int:
         if why:
             print(f"FAIL {why}")
             bad += 1
+
+    for why in check_plans():
+        print(f"FAIL {why}")
+        bad += 1
 
     if bad:
         print(f"\n元数据坏了 {bad} 处。FIX：改正 path/symbol/expect，或删除已失效条目。")
@@ -454,13 +619,13 @@ def self_test() -> int:
         ok = False
 
     # 事实对账不是恒真：同一个文件，正确 expect 过、错误 expect 必须失败
-    # 期望值不写死：S04 加过测试（15→19），写死会让自检自己漂成恒红。
+    # 期望值不写死：用例数会随文档重组变化，写死会让自检自己漂成恒红。
     # 这里读实际方法数，只验证 check_fact 确实在比较而不是恒过/恒红。
-    fixture = ROOT / "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs"
+    fixture = ROOT / "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
     actual = len(re.findall(r"\[Fact\]|\[Theory\]", fixture.read_text(encoding="utf-8")))
     good = {
         "check": "test-count",
-        "path": "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs",
+        "path": "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs",
         "expect": actual,
     }
     bad = dict(good, expect=actual + 999)
@@ -524,13 +689,13 @@ def self_test() -> int:
     if check_contract(with_status) is None:
         ok = False
 
-    s04 = "tests/AgentWorkbench.ApplicationTests/Flow/S04ContractTests.cs"
-    good_case = dict(base, evidence=[{"kind": "test", "path": s04, "cases": ["S04_08"]}])
+    s04 = "tests/AgentWorkbench.CoreTests/Runtime/Tools/Safety/ToolPolicyTests.cs"
+    good_case = dict(base, evidence=[{"kind": "test", "path": s04, "cases": ["精确名匹配且区分大小写"]}])
     print(f"  契约用例真的存在 -> {check_contract(good_case) or 'PASS'}（期望 PASS）")
     if check_contract(good_case) is not None:
         ok = False
 
-    bad_case = dict(base, evidence=[{"kind": "test", "path": s04, "cases": ["S04_99_不存在"]}])
+    bad_case = dict(base, evidence=[{"kind": "test", "path": s04, "cases": ["不存在_99"]}])
     print(f"  契约用例写错 -> {'FAIL 被识别' if check_contract(bad_case) else 'PASS'}（期望 FAIL）")
     if check_contract(bad_case) is None:
         ok = False
@@ -546,12 +711,45 @@ def self_test() -> int:
     return 0 if ok else 1
 
 
+def where(contract_id: str) -> int:
+    """一个契约 ID → 全部落点。名字是稳定的，位置可以变；问名字，不问文件。"""
+    contracts = load_contracts()
+    hit = [c for c in contracts if c.get("id") == contract_id]
+    if not hit:
+        near = [c["id"] for c in contracts if contract_id.lower() in c["id"].lower()]
+        print(f"没有契约 {contract_id}。相近的：{', '.join(near) if near else '（无）'}")
+        print(f"全部 ID：{', '.join(c['id'] for c in contracts)}")
+        return 1
+
+    c = hit[0]
+    print(f"{c['id']}  §{c.get('section')}  {c.get('statement')}")
+    print(f"  文档   {c.get('document')}")
+    print(f"  实现   {c.get('impl_path')}  {', '.join(c.get('impl_symbols', []))}")
+    for i, ev in enumerate(c.get("evidence", []), 1):
+        if ev.get("kind") == "test":
+            print(f"  证据{i}  {ev['path']}")
+            print(f"         用例  {', '.join(ev.get('cases', []))}")
+            print(f"         强度  {ev.get('strength', '')}")
+            print(f"         变异  {ev.get('mutation', '未写')}")
+        else:
+            print(f"  缺口{i}  {ev.get('reason', '')}")
+    return 0
+
+
 def main() -> int:
     args = sys.argv[1:]
     if "--self-test" in args:
         return self_test()
     if "--list" in args:
         return list_all()
+    if "--where" in args:
+        i = args.index("--where")
+        if i + 1 >= len(args):
+            print("用法：python scripts/kb_check.py --where <契约ID>")
+            return 2
+        return where(args[i + 1])
+    if "--impact-staged" in args:
+        return impact_staged()
     if "--impact" in args:
         i = args.index("--impact")
         if i + 1 >= len(args):
