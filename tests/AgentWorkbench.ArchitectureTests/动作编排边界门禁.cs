@@ -1,0 +1,202 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Xunit;
+
+namespace AgentWorkbench.ArchitectureTests;
+
+/// <summary>
+/// 动作编排（链外第二格）的 Negative 边界：只钉「不做什么」，不钉「怎么做」。
+///
+/// 为什么只有 Negative：本格还没有实现、没有测试，正向判据无从写起。
+/// 负向判据扫的是「不存在」，所以代码不存在时天然成立——这是无代码阶段
+/// 唯一能先立的判据。等 ③ 有代码，再补行为判据（单元测试与端到端）。
+///
+/// 八条边界定义里，能落成本门禁的有五条：
+///   1. 不碰 MAF Workflows（它的图编的是 agent/function 执行路径，
+///      不带审批挂起与派生请求号，不是我们的等价物；三个 csproj 里悬空引用必须清掉）
+///   2. 幂等判据不来自台账（编排不许读 workflow_steps.status 做放行）
+///   3. 不自动补偿（失败后不许自己调补偿动作）
+///   4. 不另起审计表（不许写 action_trace 的替代品）
+///   5. 顺序不来自模型（不许从模型输出里读「下一步做什么」）
+///
+/// 与 ContextBoundaryTests / 副作用出口门禁同类：零生产引用、扫源码文本，
+/// 是弱一档的结构断言——守得住「有没有出现」，守不住「写得对不对」。
+/// 每条都带负控自证：同一套扫描器遇到故意构造的违规样本必须命中，
+/// 否则「零命中」就是恒真断言，没有意义。
+/// </summary>
+public sealed class 动作编排边界门禁
+{
+    private const string WorkflowsPackage = "Microsoft.Agents.AI.Workflows";
+
+    /// <summary>三条不许出现在编排代码里的符号；注释里解释「为什么不用」不算违规。</summary>
+    private static readonly (string Symbol, string Reason)[] ForbiddenInOrchestration =
+    {
+        ("workflow_steps.status", "幂等判据必须来自动作闸的 checkpoint 与 action_trace，不来自台账"),
+        ("WorkflowStepStatuses", "台账状态只给人看，不许参与恢复放行"),
+        ("Compensat", "补偿是动作域定义的独立动作，编排不许自动发起（大小写不敏感，覆盖 Compensation/Compensate）"),
+        ("ActionTraceAlternate", "不许写 action_trace 的替代品；审计只有一套"),
+        ("NextStepFromModel", "顺序来自业务流程定义，不许从模型输出里读"),
+    };
+
+    // ── ① 不碰 MAF Workflows ──────────────────────────────────────
+
+    /// <summary>
+    /// 全仓 csproj 零引用 MAF Workflows。
+    /// 引用还在时本条红；删掉三个引用后转绿。
+    /// </summary>
+    [Fact]
+    public void 全仓不引用MAF工作流包()
+    {
+        var (root, projects) = ScanProjects();
+        var hits = new List<string>();
+
+        foreach (var project in projects)
+        {
+            var text = File.ReadAllText(project);
+            if (text.Contains(WorkflowsPackage, StringComparison.Ordinal))
+                hits.Add(Path.GetRelativePath(root, project).Replace('\\', '/'));
+        }
+
+        Assert.True(hits.Count == 0,
+            $"发现 MAF Workflows 悬空引用：{string.Join(" | ", hits)}。" +
+            "它编的是 agent/function 执行路径，不带审批挂起与派生请求号，不是动作编排的等价物。");
+
+        // 负控：扫描器必须能抓到引用，否则上面的零命中是恒真。
+        const string sample = "<PackageReference Include=\"Microsoft.Agents.AI.Workflows\" Version=\"1.23.0\" />";
+        Assert.Contains(WorkflowsPackage, sample);
+    }
+
+    // ── ②–⑤ 编排代码里的五个禁词 ──────────────────────────────────
+
+    /// <summary>
+    /// 编排目录一旦出现，扫它的代码行（注释不算）断言五个禁词零命中。
+    /// 目录不存在时本条自检通过——但负控样本仍必须命中，防止扫描器恒返回 0。
+    /// </summary>
+    [Fact]
+    public void 编排代码不含五类越权符号()
+    {
+        var root = FindRepoRoot();
+        var dirs = new[]
+        {
+            "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration",
+            // 预留路径：若编排日后改挂在 Actions / Runtime 下，禁令仍覆盖。
+            "src/Core/Actions/AgentWorkbench.ActionOrchestration",
+            "src/Core/Runtime/AgentWorkbench.Runtime.Orchestration",
+        }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).ToList();
+
+        Assert.True(dirs.Count > 0, "编排目录不存在——禁令扫的是空气，请检查路径。");
+
+        var code = string.Join("\n", dirs.SelectMany(d =>
+            Directory.GetFiles(d, "*.cs", SearchOption.AllDirectories)
+                .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                         && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+                .Select(f => StripComments(File.ReadAllText(f)))));
+
+        foreach (var (symbol, reason) in ForbiddenInOrchestration)
+        {
+            if (string.Equals(symbol, "Compensat", StringComparison.Ordinal))
+            {
+                Assert.Equal(0, CountOccurrencesIgnoreCase(code, symbol)); // reason 见上方注释
+            }
+            else
+            {
+                Assert.Equal(0, CountOccurrences(code, symbol)); // reason 见上方注释
+            }
+        }
+
+        // 负控：同一套扫描器在违规样本上必须命中，否则「零命中」恒真。
+        var sample = string.Join("\n", ForbiddenInOrchestration.Select(x => $"var x = {x.Symbol};"));
+        Assert.True(CountOccurrences(sample, "workflow_steps.status") > 0);
+        Assert.True(CountOccurrences(sample, "WorkflowStepStatuses") > 0);
+        Assert.True(CountOccurrencesIgnoreCase(sample, "Compensat") > 0);
+        Assert.True(CountOccurrences(sample, "ActionTraceAlternate") > 0);
+        Assert.True(CountOccurrences(sample, "NextStepFromModel") > 0);
+    }
+
+    /// <summary>
+    /// 状态表注释里的「不参与恢复放行」是契约的一部分：
+    /// WorkflowStepRecord 若被加了放行语义的符号，本条红。
+    /// 这是①定义的硬证据——P4 台账只能看，不能当判据。
+    /// </summary>
+    [Fact]
+    public void 工作流步骤台账仍标注不参与放行()
+    {
+        var root = FindRepoRoot();
+        var file = Path.Combine(root, "src/Implementations/AgentWorkbench.Domain/Workflow/WorkflowRecords.cs");
+        Assert.True(File.Exists(file), "找不到 WorkflowRecords.cs，台账边界的证据源消失。");
+
+        var text = File.ReadAllText(file);
+        Assert.Contains("不参与恢复放行", text);
+        Assert.Contains("恢复放行由 MAF checkpoint 决定", text);
+    }
+
+    // ── 工具 ──────────────────────────────────────────────────────
+
+    private static (string Root, IReadOnlyList<string> Projects) ScanProjects()
+    {
+        var root = FindRepoRoot();
+        var projects = Directory.GetFiles(root, "*.csproj", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                     && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .ToList();
+        Assert.True(projects.Count >= 20, $"只扫到 {projects.Count} 个 csproj，扫描器可能失效。");
+        return (root, projects);
+    }
+
+    private static string FindRepoRoot()
+    {
+        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+        {
+            var dir = new DirectoryInfo(start);
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "AgentWorkbench.slnx")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+        }
+        throw new DirectoryNotFoundException("未找到 AgentWorkbench.slnx，无法定位仓库根。");
+    }
+
+    private static string StripComments(string source)
+    {
+        var code = new List<string>();
+        foreach (var line in source.Split('\n'))
+        {
+            var t = line.TrimStart();
+            if (t.StartsWith("//", StringComparison.Ordinal) ||
+                t.StartsWith("/*", StringComparison.Ordinal) ||
+                t.StartsWith("*", StringComparison.Ordinal))
+                continue;
+            code.Add(line);
+        }
+        return string.Join("\n", code);
+    }
+
+    private static int CountOccurrences(string text, string word)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(word, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += word.Length;
+        }
+        return count;
+    }
+
+    private static int CountOccurrencesIgnoreCase(string text, string word)
+    {
+        var count = 0;
+        var index = 0;
+        var comparison = StringComparison.OrdinalIgnoreCase;
+        while ((index = text.IndexOf(word, index, comparison)) >= 0)
+        {
+            count++;
+            index += word.Length;
+        }
+        return count;
+    }
+}

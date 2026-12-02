@@ -1,0 +1,188 @@
+# 架构契约 · 动作编排（链外第二格：一组副作用）
+#
+# 一份文档一个契约文件：docs/kb/contracts/<与 documents/ 同名>.toml。
+# 字段与禁令见 docs/TOML模板.md。
+
+[[contract]]
+id = "ORCH-ORDER-001"
+section = "2.1"
+document = "docs/core/动作编排.md"
+statement = "步骤顺序来自流程定义本身，构造后不可由外部改写，也不读模型输出里的顺序暗示"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionFlow.cs"
+impl_symbols = ["ActionFlow", "Steps"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["三步全成按定义顺序提交且外部单号逐段交接", "流程定义的步骤顺序不可由外部调用改写"]
+strength = "执行器级：前一条断言提交面收到的 ActionKey 序列与定义一致；后一条改调用方手里那个 List 再读 flow.Steps，断言编排用的仍是构造时的顺序（构造里做了防御性拷贝，否则这条会读到被改后的内容）"
+mutation = "把构造里的 `Steps = steps.ToArray()` 改回 `Steps = steps` → 第二条红（拿到的是同一个可变 List）"
+
+[[contract]]
+id = "ORCH-DEFINE-001"
+section = "2.1"
+document = "docs/core/动作编排.md"
+statement = "非法流程定义在构造时即拒绝：空流程号、null 步骤、空步骤集合"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionFlow.cs"
+impl_symbols = ["ActionFlow"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["流程号为空或空白时拒绝构造", "步骤为null时拒绝构造", "步骤为空集合时拒绝构造"]
+strength = "构造函数级：三个守卫各一条，断言抛 ArgumentException。这三条来自 Stryker 报出的零覆盖构造分支（66.67% 那次 ActionFlow.cs 只有 54.55%），补测后把存活变异体逐条钉住"
+mutation = "去掉 IsNullOrWhiteSpace 判断 → 第一条红；把 `steps is null || steps.Count == 0` 改成 `&&` → null 与空集合两条同时红（2026-12-02 手工变异实测）"
+
+[[contract]]
+id = "ORCH-HANDOFF-001"
+section = "2.2"
+document = "docs/core/动作编排.md"
+statement = "步间交接只传外部单号与结果数据两样通用东西，业务字段映射由动作域提供，底座不读业务字段"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["三步全成按定义顺序提交且外部单号逐段交接"]
+strength = "执行器级：三步的参数构造各自读上一步的 ExternalId，断言第二、三步提交面收到的参数里带着上一步返回的单号——交接断了这一步就取不到值"
+mutation = "把循环尾的 `handoff = new Handoff(result.ExternalId, result.Data)` 改成重置成空交接 → 第二步参数里没有单号，用例红"
+
+[[contract]]
+id = "ORCH-SUSPEND-001"
+section = "2.3"
+document = "docs/core/动作编排.md"
+statement = "某步返回 pending 时整条流程停在该步，后续步骤一次都不提交"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["某步挂起时后续步骤零提交"]
+strength = "执行器级：假提交面按步骤返回 Pending，断言提交面只收到一次、返回状态是 flow_suspended"
+mutation = "把 `if (Status == Pending) return ...` 的判断改成 `false &&` → 后续继续提交，提交计数变 3，用例红（2026-12-02 实测）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.cs"
+cases = ["提交审批挂起时收货与对账一步都不动"]
+strength = "真链路级：真动作闸 + 真执行体，四环里第二环要审批，断言收货与对账的执行体调用计数都是 0、采购单只有一张。这条把「不再提交后续」和「挂起期间零外呼」两件事分开验"
+
+[[contract]]
+id = "ORCH-NOCOMPENSATE-001"
+section = "4.1"
+document = "docs/core/动作编排.md"
+statement = "某步被拒或失败时只停后续、标流程失败、列出已完成证据，不自动发起补偿动作"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["某步失败时停后续且不自动补偿"]
+strength = "执行器级：第二步返回失败，断言提交面只收到两次、返回 flow_failed、已完成列表只有第一步——没有任何第三次调用去「抵消」"
+mutation = "在失败分支里补一次补偿动作的提交 → 提交计数变 3，用例红"
+[[contract.evidence]]
+kind = "gap"
+reason = "补偿动作本身没有定义：它是不是一种动作、走不走四道闸与审批、由谁决定发起，全无形状。这里只钉住了「编排不自动补偿」，没钉「补偿该怎么做」——那需要一个真实的撤销场景来定，不能靠猜"
+
+[[contract]]
+id = "ORCH-REPLAY-001"
+section = "2.5"
+document = "docs/core/动作编排.md"
+statement = "恢复靠动作闸的幂等回放跳过已完成步骤，编排不持有「哪步做完了」的台账，也不拿任何状态表当放行依据"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["恢复时已完成的步骤靠幂等回放跳过而非重做"]
+strength = "执行器级：第一次跑到挂起，第二次从头发起，断言提交次数允许重复但「已完成」列表不重复、外部副作用没重做——证明编排自己不留状态也能续"
+mutation = "让请求号工厂每次返回不同值 → 幂等回放挡不住，已完成的步骤被真执行第二次，用例红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.cs"
+cases = ["批准后恢复走到对账且已挂起步骤不重做"]
+strength = "真链路级：批准第二环后从头发起，断言采购单仍只有一张、收货与对账各一次——真动作闸的终态回放带回了单号，编排才能继续交接"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/OrchestrationRestartTests.cs"
+cases = ["四环流程跨三次进程重启仍能走到终态且只有一张采购单"]
+strength = "跨进程级：每次都是全新的 store / 审计 / service / orchestrator，只共享 SQLite 文件与对方台账（对方系统本来就在我们进程外）。三次重启分别做挂起、批准、恢复，断言最终一张单、审计能按请求号反查"
+mutation = "把 SqliteActionRunStore 换成 InMemoryActionRunStore（等于重启丢状态）→ 用例红（2026-12-02 实测），证明它真在测持久化而不是恒真"
+[[contract.evidence]]
+kind = "gap"
+reason = "交接物持久化未做，也暂时不需要：当前无状态求值依赖「交接物能从对方系统回放重建」，外部单号满足这一条。出现对方系统里没有的交接物（本系统对象 ID、临时凭据、计算中间结果）时才会断，那时要做的是落交接物而不是落编排状态表"
+
+[[contract]]
+id = "ORCH-REQUESTID-001"
+section = "2.2"
+document = "docs/core/动作编排.md"
+statement = "请求号由宿主按步骤序号派生后交给编排，编排原样采用，不自己造号、不读工具参数里的同名字段"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["请求号由宿主工厂给出且编排原样采用"]
+strength = "执行器级：工厂返回带前缀的号，断言提交面收到的 RequestId 与之逐字相同——编排没有任何加工或替换"
+mutation = "让编排自己拼一个 `flowId + index` 的号，或忽略 requestIdForStep → 用例红"
+
+[[contract]]
+id = "ORCH-CANCEL-001"
+section = "4.3"
+document = "docs/core/动作编排.md"
+statement = "取消令牌已触发时一步都不提交；已提交的不追回"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["令牌已取消时一步都不提交"]
+strength = "执行器级：传已取消的令牌，断言提交面零调用。这条来自 Stryker 报出的零覆盖分支（ActionOrchestrator.cs 那 85.71% 里少的就是它）"
+mutation = "删掉循环开头的 ct.ThrowIfCancellationRequested() → 用例红"
+
+[[contract]]
+id = "ORCH-STATE-001"
+section = "2.4"
+document = "docs/core/动作编排.md"
+statement = "流程终态只有全成 / 挂起 / 失败三种，部分成功的事实由已完成列表承载，不用流程状态表达"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionFlow.cs"
+impl_symbols = ["FlowStates", "FlowResult"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+cases = ["三步全成按定义顺序提交且外部单号逐段交接", "某步挂起时后续步骤零提交", "某步失败时停后续且不自动补偿"]
+strength = "执行器级：三条用例分别断言 flow_completed / flow_suspended / flow_failed，且 Stopped 指向正确的那一步。三态各有一条，缺一条就有状态没有出口"
+mutation = "把失败分支的返回值改成 flow_suspended，或把三种状态合成一个常量 → 对应用例红"
+
+[[contract]]
+id = "ORCH-SUBJECT-001"
+section = "3.1"
+document = "docs/core/动作编排.md"
+statement = "编排的 subject 是一个不透明字符串，全程单一；多角色流程要求调用方提供同时具备所需角色的主体，编排不替它切身份"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.cs"
+cases = ["只有采购角色的主体在对账环被权限挡住"]
+strength = "真链路级：用纯采购身份跑四环，前两环通过、对账环被权限拒、流程 flow_failed。这条钉的是约束不是缺陷——它写明「多角色流程当前要靠调用方给双角色主体」，走通整链的用例用的是同时具备两种角色的主体"
+mutation = "给 FlowStep 加身份字段并按步切换身份 → 这条会变绿，同时说明编排开始替业务决定「谁做这一步」，那正是 §1.3 禁止的"
+
+[[contract]]
+id = "ORCH-HOST-001"
+section = "5.1"
+document = "docs/core/动作编排.md"
+statement = "编排不进入 Host 运行时，直到有第一个真实多动作流程要上线；装配时须重验动作网关的唯一副作用出口与四道闸边界"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/AgentWorkbench.ActionOrchestration.csproj"
+impl_symbols = []
+[[contract.evidence]]
+kind = "gap"
+reason = "未装配是刻意的：现在没有任何端点或前端能提交流程定义，装进 DI 就是死代码，还会引入「流程定义从哪来」这个没定的问题。触发条件是第一个真实多动作业务流程上线"
+
+[[contract]]
+id = "ORCH-AC01-001"
+section = "6.2"
+document = "docs/core/动作编排.md"
+statement = "换一家企业的业务体系时编排源码零改动（AC-01）"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["SubmitAsync"]
+[[contract.evidence]]
+kind = "gap"
+reason = "未验，也不该拿合成域充数：采购域的规格、规则、金额档位都是我们按通用知识写的，不是任何一家企业的制度条文。用它跑通只证明「编排能串一个域」，不能证明「换域零改动」。和整个项目的 AC-01 悬在同一个条件上——得有一家企业愿意接他们的系统"

@@ -28,7 +28,7 @@ public sealed class ActionRunServiceTests
     [Fact]
     public async Task 挂起后的待办能把提交时的请求原样取回()
     {
-        var (service, _, _) = Create();
+        var (service, _, _, _) = Create();
         var request = Request();
 
         var submitted = await service.SubmitDeferredAsync(request, default);
@@ -51,7 +51,7 @@ public sealed class ActionRunServiceTests
     [Fact]
     public async Task 挂起时审计记下待审结论而不是空轨迹()
     {
-        var (service, trace, _) = Create();
+        var (service, trace, _, _) = Create();
         var request = Request();
 
         await service.SubmitDeferredAsync(request, default);
@@ -67,7 +67,7 @@ public sealed class ActionRunServiceTests
     [Fact]
     public async Task 校验未通过的请求不会被挂起()
     {
-        var (service, _, store) = Create(allowRule: false);
+        var (service, _, store, _) = Create(allowRule: false);
 
         var result = await service.SubmitDeferredAsync(Request(), default);
 
@@ -75,13 +75,54 @@ public sealed class ActionRunServiceTests
         Assert.Equal(0, store.SuspendCount);
     }
 
-    private static (ActionRunService Service, InMemoryTraceStore Trace, InMemoryActionRunStore Store) Create(
-        bool allowRule = true)
+    /// <summary>
+    /// 四道校验里任何一道不给过，执行体一次都不许被调用。
+    /// </summary>
+    /// <remarks>
+    /// 这条为什么放在这里、而不是放在 <see cref="FailClosedActionGatewayTests"/>：
+    /// 网关本身不持有 <see cref="IActionExecutor"/>（它只给校验结论，执行由编排层发起），
+    /// 在网关那里断言「零调用」是结构上恒真的空话。执行体真正挂在
+    /// <see cref="ActionRunService"/> 上，所以「校验不过就不执行」只在编排层才可能被证伪。
+    ///
+    /// 四个用例覆盖四道各自拒绝的那一支，外加一道审计写不进去的 fail-closed 分支——
+    /// 那一支最容易出问题：把写入失败当成写成功继续往下走，执行体就会被调起来。
+    /// </remarks>
+    // 负控：把 GateAsync 里 `return gate;` 改成 `return null;` → 四条全红（拒绝后照旧执行）。
+    // 负控：把 AuditWriteFailed 那条 `if (write.Written)` 判断去掉 → "audit" 一条红。
+    [Theory]
+    [InlineData("schema", ActionRejectionCodes.SchemaInvalid)]
+    [InlineData("permission", ActionRejectionCodes.PermissionDenied)]
+    [InlineData("rule", ActionRejectionCodes.BusinessRuleDenied)]
+    [InlineData("audit", ActionRejectionCodes.AuditWriteFailed)]
+    public async Task 四道校验任一拒绝时执行体零调用(string gate, string expectedCode)
+    {
+        var (service, trace, _, set) = Create(
+            allowRule: gate != "rule",
+            allowSchema: gate != "schema",
+            allowPermission: gate != "permission");
+        if (gate == "audit")
+            trace.Available = false;
+
+        var result = await service.RunAsync(Request(), default);
+
+        Assert.Equal(ActionStatuses.Rejected, result.Status);
+        Assert.Equal(expectedCode, result.Code);
+        Assert.Equal(0, set.ExecutorCalls);
+    }
+
+    private static (
+        ActionRunService Service,
+        InMemoryTraceStore Trace,
+        InMemoryActionRunStore Store,
+        FixedActionSet Set) Create(
+        bool allowRule = true,
+        bool allowSchema = true,
+        bool allowPermission = true)
     {
         var trace = new InMemoryTraceStore();
         var store = new InMemoryActionRunStore();
-        var set = new FixedActionSet(allowRule);
-        return (new ActionRunService(set, trace, store, trace), trace, store);
+        var set = new FixedActionSet(allowRule, allowSchema, allowPermission);
+        return (new ActionRunService(set, trace, store, trace), trace, store, set);
     }
 
     private static ActionRequest Request()
@@ -90,13 +131,15 @@ public sealed class ActionRunServiceTests
         return new ActionRequest("req-1", "wang", "test.submit", doc.RootElement.Clone(), "req-1");
     }
 
-    /// <summary>只服务本文件三条判据的最小动作集：四道校验可配，执行体永不被调用。</summary>
+    /// <summary>只服务本文件几条判据的最小动作集：四道校验各自可配，执行体只数调用次数。</summary>
     private sealed class FixedActionSet : IActionSet
     {
-        public FixedActionSet(bool allowRule)
+        public FixedActionSet(bool allowRule, bool allowSchema = true, bool allowPermission = true)
         {
             Specs = new FixedRegistry(Spec);
             Rules = new AllowRule(allowRule);
+            Schema = new AllowSchema(allowSchema);
+            Permissions = new AllowPermission(allowPermission);
         }
 
         public ActionSpec Spec { get; } = new("test.submit", "test.schema", true, ActionPrimitives.Submit)
@@ -123,13 +166,16 @@ public sealed class ActionRunServiceTests
 
         public IActionSpecRegistry Specs { get; }
 
-        public ISchemaValidator Schema { get; } = new AllowSchema();
+        public ISchemaValidator Schema { get; }
 
-        public IPermissionQuery Permissions { get; } = new AllowPermission();
+        public IPermissionQuery Permissions { get; }
 
         public IBusinessRule Rules { get; }
 
-        public IActionExecutor Executor { get; } = new UnexpectedExecutor();
+        public IActionExecutor Executor { get; } = new CountingExecutor();
+
+        /// <summary>执行体被调用了几次。四道校验拒绝、或走挂起路径时，这个数必须是 0。</summary>
+        public int ExecutorCalls => ((CountingExecutor)Executor).Calls;
 
         public IApprovalGate Approvals { get; } = new NoApproval();
 
@@ -142,16 +188,16 @@ public sealed class ActionRunServiceTests
                 => ValueTask.FromResult<IReadOnlyList<ActionSpec>>([spec]);
         }
 
-        private sealed class AllowSchema : ISchemaValidator
+        private sealed class AllowSchema(bool allow) : ISchemaValidator
         {
             public ValueTask<SchemaDecision> ValidateAsync(ActionSpec spec, ActionRequest request, CancellationToken ct)
-                => ValueTask.FromResult(new SchemaDecision(true, "stub allow"));
+                => ValueTask.FromResult(new SchemaDecision(allow, allow ? "stub allow" : "stub deny"));
         }
 
-        private sealed class AllowPermission : IPermissionQuery
+        private sealed class AllowPermission(bool allow) : IPermissionQuery
         {
             public ValueTask<PermissionDecision> QueryAsync(PermissionQuery query, CancellationToken ct)
-                => ValueTask.FromResult(new PermissionDecision(true, "stub allow"));
+                => ValueTask.FromResult(new PermissionDecision(allow, allow ? "stub allow" : "stub deny"));
         }
 
         private sealed class AllowRule(bool allow) : IBusinessRule
@@ -160,11 +206,26 @@ public sealed class ActionRunServiceTests
                 => ValueTask.FromResult(new RuleDecision(allow, allow ? "stub allow" : "stub deny", null));
         }
 
-        /// <summary>挂起路径不应触碰执行体；真被调用说明判据已经坏了，直接抛。</summary>
-        private sealed class UnexpectedExecutor : IActionExecutor
+        /// <summary>
+        /// 数调用次数的执行体。用它而不是「被调用就抛」：
+        /// 断言 <c>Calls == 0</c> 失败时能直接看到「真被执行了」，而异常只会变成一条堆栈，
+        /// 分不清是执行体被调用还是别处炸了。
+        /// </summary>
+        private sealed class CountingExecutor : IActionExecutor
         {
+            public int Calls { get; private set; }
+
             public ValueTask<ActionResult> ExecuteAsync(ActionSpec spec, ActionRequest request, CancellationToken ct)
-                => throw new InvalidOperationException("挂起路径不应调用执行体");
+            {
+                Calls++;
+                return ValueTask.FromResult(new ActionResult(
+                    request.RequestId,
+                    ActionStatuses.Succeeded,
+                    "executed",
+                    "EXT-1",
+                    null,
+                    ActionResults.Empty));
+            }
         }
 
         private sealed class NoApproval : IApprovalGate

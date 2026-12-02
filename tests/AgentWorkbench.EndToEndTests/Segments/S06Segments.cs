@@ -1,0 +1,80 @@
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
+using AgentWorkbench.EndToEndTests;
+using AgentWorkbench.Tools.Builtin;
+
+namespace AgentWorkbench.EndToEndTests.Segments;
+
+/// <summary>
+/// 第六格：四道闸依次放行。共五步。
+///
+/// <b>五步分别落在哪里</b>：
+/// <code>
+///   第 1 步  形状闸（Schema）     AssertFourGates
+///   第 2 步  权限闸（Permission） AssertFourGates
+///   第 3 步  业务规则闸（Rule）   AssertFourGates
+///   第 4 步  审计闸（Audit）      AssertFourGates
+///   第 5 步  交 Validated        AssertValidated
+/// </code>
+///
+/// 前三道之所以合成一个方法：动作流水按发生顺序编号（seq），四道一次查出来
+/// 才能断言"顺序对"。拆成四个方法反而看不出顺序——而顺序本身是硬要求。
+///
+/// 顺序为什么重要：审计必须在放行之后记。反过来就会出现"没有审计记录的放行动作"，
+/// 那是查不出责任人的动作。
+/// </summary>
+public static class S06Segments
+{
+    /// <summary>四道闸的顺序，写在这里当唯一标准。</summary>
+    private static readonly string[] GatewayStages = ["schema", "permission", "business_rule", "audit"];
+
+    /// <summary>四道闸各自的结论：前三道"放行"，最后一道是"已记录"。</summary>
+    private static readonly string[] GatewayOutcomes = ["allow", "allow", "allow", "written"];
+
+    /// <summary>
+    /// 覆盖第 1 到第 4 步。
+    ///
+    /// 四步一起验：形状 → 权限 → 业务规则 → 审计。
+    ///
+    /// 凭什么判断：按请求号查动作流水，前四条记录必须依次是这四道，
+    /// 结论依次是放行、放行、放行、已记录；每条记录的动作名都与提交的动作一致。
+    ///
+    /// 这条抓"跳闸"和"换序"：少一道（比如漏了审计）、多一道、顺序反了，都会红。
+    /// 至于"哪一道该拒绝时拒绝得对不对"，成功路径上碰不到——
+    /// 那是 Core/Actions/DefaultDenyComponentsTests（默认全拒）与 ActionRunServiceTests
+    /// （四道任一拒绝时执行体零调用）守的。
+    /// </summary>
+    public static void AssertFourGates(ChainState chain, ChainFixture fixture)
+    {
+        var rows = fixture.QueryTraceRows(chain.RequestId);
+        Assert.NotEmpty(rows);
+
+        // 第 1–4 步 · 前四条必须是这四道，不能少、不能换序。
+        Assert.Equal(GatewayStages, rows.Take(4).Select(r => r.Stage));
+        // 第 1–3 步放行，第 4 步是"已记录"（不是放行）。
+        Assert.Equal(GatewayOutcomes, rows.Take(4).Select(r => r.Outcome));
+
+        // 四道属于同一个请求：动作名必须与组成请求时那个一致。
+        Assert.All(rows, row => Assert.Equal(chain.ActionKey, row.Intent));
+    }
+
+    /// <summary>
+    /// 覆盖第 5 步。
+    ///
+    /// 第 5 步 · 交 Validated：四道全过才往下走，网关自己不动手执行。
+    ///
+    /// 凭什么判断：流水至少有四条记录（四道都在），且没有任何一道给出"拒绝"。
+    /// 两条链都会在四道之后继续（一个直接执行、一个进审批），所以"不少于四条"对两条都成立。
+    /// 真正区分甲乙两条链的是下一格。
+    /// </summary>
+    public static void AssertValidated(ChainState chain, ChainFixture fixture)
+    {
+        var rows = fixture.QueryTraceRows(chain.RequestId);
+
+        // 第 5 步 · 四道记录必须齐，且都在。
+        Assert.True(rows.Count >= GatewayStages.Length, "四道闸的记录必须齐全");
+        // 第 5 步 · 任一道拒绝，就不会走到这里，也不会留下后续记录。
+        Assert.DoesNotContain(rows, row => row.Outcome == "deny");
+    }
+}

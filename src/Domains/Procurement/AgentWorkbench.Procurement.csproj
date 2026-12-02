@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!--
+    合成采购动作域：用通用企业采购知识造的四环流程（建单→提交审批→收货→对账），
+    目的是逼出动作编排的形状并给编排写全量判据，不是任何一家真企业的接入载体。
+    业务词与第一/第二动作域完全不同；铁律：只允许引用 Core.Ports，不得被 Core 引用，零 NuGet 包。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Ports\AgentWorkbench.Ports.csproj" />
+  </ItemGroup>
+</Project>

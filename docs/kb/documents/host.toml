@@ -1,8 +1,8 @@
-# 运行期流程（横向：宿主侧）
+# 运行期完整流程（主干十步）
 # 字段含义见 docs/TOML模板.md。
 
 [[documents]]
-path = "docs/host/运行期流程.md"
+path = "docs/运行期流程.md"
 watch = [
   "src/Host/**",
   "src/Core/Runtime/AgentWorkbench.Runtime.Model/**",

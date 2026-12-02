@@ -12,15 +12,15 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/FailClosedActionGatew
 impl_symbols = ["SubmitAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S06ContractTests.cs"
-cases = ["S06_01_Schema拒绝_执行体零调用且留痕", "S06_02_权限拒绝_执行体零调用且后续两道不再执行", "S06_09_权限判定先于业务规则", "S06_05_四道全通过_才调用执行体一次"]
-strength = "流程级：真实网关加计数执行体，零调用是数出来的，不是读源码得出的"
-mutation = "把网关改成拒绝后仍继续下一道，或让网关自己调用执行体 → 对应用例变红"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/ActionRunServiceTests.cs"
+cases = ["四道校验任一拒绝时执行体零调用"]
+strength = "编排级：四道各自注入拒绝（另加一道审计写不进去），断言结论码对得上且计数执行体 Calls == 0。放在编排层而不是网关层，是因为网关不持有 IActionExecutor——在网关那里断言零调用是结构上恒真的空话"
+mutation = "把 GateAsync 的 `return gate;` 改成 `return null;` → 四个分支全红（拒绝后照旧执行）；把审计写入失败的判断去掉 → audit 分支红（2026-11-30 变异实测，一次改两处共红 5 条）"
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Actions/FailClosedActionGatewayTests.cs"
 cases = ["四道全过时四条轨迹按序齐全且结论非空", "规格未注册时审计记为拒绝并带上拒绝码", "业务规则拒绝时理由落进审计轨迹"]
-strength = "模块级：同一网关直连三类注入件，断言四条轨迹的阶段序列与各自的结论串。补的是 S06 没管的一侧——S06 数调用次数，这里看轨迹本身说不说得清（空结论等于审计五字段里的归因丢了）"
+strength = "模块级：同一网关直连三类注入件，断言四条轨迹的阶段序列与各自的结论串。看轨迹本身说不说得清（空结论等于审计五字段里的归因丢了）"
 mutation = "把任一格的断言串（deny / gateway passed / 业务规则理由）改成空串 → 对应用例变红（2026-11-26 变异实测，三处各红一条）"
 
 [[contract]]
@@ -30,12 +30,6 @@ document = "docs/core/动作闸.md"
 statement = "审计轨迹写不进去时必须拒绝，不得静默放行"
 impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/FailClosedActionGateway.cs"
 impl_symbols = ["TraceAsync"]
-[[contract.evidence]]
-kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S06ContractTests.cs"
-cases = ["S06_04_审计写不进去_必须拒绝不得静默放行"]
-strength = "流程级：轨迹通道置为不可用，断言终态为拒绝且执行体零调用"
-mutation = "把写入失败的返回值忽略、继续放行 → 用例变红"
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
@@ -52,12 +46,6 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["RunAsync", "SubmitDeferredAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S07ContractTests.cs"
-cases = ["S07_02_无人批准时保持挂起且不默认放行", "S07_03_人工拒绝产生可查回的终态且零外部调用"]
-strength = "流程级：挂起与拒绝两条路径都断言执行体调用次数为零"
-mutation = "把审批拒绝分支的 return 去掉，或在无审批人时默认放行 → 用例变红"
-[[contract.evidence]]
-kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/CapabilityDirectoryTests.cs"
 cases = ["C6_有副作用但免审批的动作不挂起", "C3_风险等级不得决定审批"]
 strength = "模块级：同一风险档位下审批结论不同，证明审批不是从风险推出来的"
@@ -68,6 +56,20 @@ path = "tests/AgentWorkbench.UnitTests/Core/Actions/ActionRunServiceTests.cs"
 cases = ["挂起后的待办能把提交时的请求原样取回", "校验未通过的请求不会被挂起", "挂起时审计记下待审结论而不是空轨迹"]
 strength = "模块级：挂起时执行体是一个被调用就抛的桩，所以「挂起期间零调用」是抛出来的而不是数出来的；同时验挂起写的快照能被原样取回（取不回则审批页永久挂单）"
 mutation = "把挂起时的快照编码换成空串 → 第一条红（取回为 null）；跳过四道校验直接挂起 → 第二条红；待审轨迹结论置空 → 第三条红（2026-11-26 变异实测）"
+
+[[contract]]
+id = "ACT-RECHECK-001"
+section = "2.3"
+document = "docs/core/动作闸.md"
+statement = "审批通过后、提交前重走幂等与四道闸；挂起期间权限撤销或业务条件变化时原审批作废，零外部调用"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
+impl_symbols = ["ApproveAsync", "GateAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/编排约束Tests.cs"
+cases = ["审批通过后执行前权限被撤销则不得执行"]
+strength = "编排约束级：挂起后把权限查询置为拒绝再批准，断言返回权限拒绝码且执行体 Calls == 0。判据来自正本 §3.5 第 4 条，曾经是真缺口（批后只查 spec 就执行），修复后转绿"
+mutation = "把 ApproveAsync 里的 GateAsync 复查整段删掉，恢复成「查 spec 存在就 Resume + Execute」→ 用例红（2026-12-02 实测：修复前执行体 Calls=1 返回 ok，修复后零调用）"
 
 [[contract]]
 id = "ACT-IDEMPOTENT-001"
@@ -98,10 +100,16 @@ impl_path = "src/Core/Tools/AgentWorkbench.Tools.Builtin/ActionRequestId.cs"
 impl_symbols = ["Derive", "Canonicalize"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S05ContractTests.cs"
-cases = ["S05_11_同一次输入的重复触发收敛到同一请求号且第二次走幂等回放", "S05_12_换一次输入得到新请求号并各执行一次", "S05_13_同一次输入但参数变了就是新请求", "S05_14_没有来源标识时退化为一次性请求号", "S05_15_参数键序不同仍算同一次请求"]
-strength = "流程级：同输入同号、改参数换号、键序无关、缺来源退化，四种情形都是行为断言"
-mutation = "把派生改成随机号，或让参数原文直接参与计算 → 对应用例变红"
+path = "tests/AgentWorkbench.UnitTests/Host/Actions/InputIdentityTests.cs"
+cases = ["Derive_缺编号时抛且带归类码", "Derive_同一输入两次算同一个号", "Derive_隔离维度不同则号不同", "Derive_参数不同则号不同"]
+strength = "模块级：同输入同号、隔离维度不同换号、参数不同换号，三种情形都是行为断言"
+mutation = "把派生改成随机号，或把隔离维度从派生输入里去掉 → 对应用例变红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Host/Actions/InputIdentityTests.cs"
+cases = ["Derive_参数键序不同仍算同一个号", "Derive_参数转义写法不同仍算同一个号", "Derive_数组顺序不同就是不同的号"]
+strength = "纯函数级：规范化三个方向都钉住——对象键序无关、字符串转义写法无关（走序列化器而非取原文）、数组保持原序（顺序有语义，排序会把两个真实不同的请求合并成一个）"
+mutation = "把 Canonicalize 的 OrderBy 去掉 → 键序那条红；字符串那支改成 GetRawText() → 转义那条红；数组也排序 → 数组顺序那条红（2026-11-30 变异实测，改 OrderBy 一处红 1 条）"
 
 [[contract]]
 id = "ACT-RECOVERY-001"
@@ -122,11 +130,6 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutReconciliatio
 cases = ["传输故障后只查证不重放写动作", "对方明确拒绝不触发查证"]
 strength = "真 MCP 执行体路径 + 计数桩：证明「传输故障 → 未知 → 查证」这条分支在真连链路上可达，且明确拒绝不走查证"
 mutation = "去掉传输故障到未知的归类，或把所有失败都归为未知 → 两条用例分别变红"
-[[contract.evidence]]
-kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S08ContractTests.cs"
-cases = ["S08_02_超时与未知状态都只查证不重放写动作"]
-strength = "流程级：两种未知来源都断言写只发生一次"
 
 [[contract]]
 id = "ACT-SUBJECT-001"
@@ -137,7 +140,7 @@ impl_path = "src/Core/Tools/AgentWorkbench.Tools.Builtin/ProposeActionTool.cs"
 impl_symbols = ["ProposeAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S05ContractTests.cs"
-cases = ["S05_06_取不到身份直接拒绝且不进网关", "S05_05_模型在参数里塞身份字段也一律按登录态算"]
-strength = "流程级：无身份时不进网关；参数里的身份字段被忽略，按登录态判定"
-mutation = "把身份改成从工具参数读，或取不到时回退默认账号 → 两条用例分别变红"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Builtin/ProposeActionToolTests.cs"
+cases = ["工具参数里塞身份字段也不会被采用", "取不到登录态时直接拒绝且不进提交面", "请求号只按宿主作用域算_参数里的同名项不作数"]
+strength = "入口级：造 IActionSet / IActionSubjectProvider / IActionOriginProvider / 捕获型 submitter 四件假件，断言提交面收到的 Subject 恒为登录态、身份缺失时不递单、请求号与幂等键都由宿主作用域派生（参数里伪造的 subject / client_message_id 一律不读）"
+mutation = "让 ProposeAsync 优先读参数里的 subject / client_message_id → 塞身份那条与请求号那条同时红（2026-11-30 变异实测）"

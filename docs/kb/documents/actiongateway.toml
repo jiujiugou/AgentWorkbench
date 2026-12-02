@@ -66,18 +66,6 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/CapabilityDirectoryT
 type = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/DomainSwapAc01Tests.cs"
 
-[[documents.evidence]]
-type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S06ContractTests.cs"
-
-[[documents.evidence]]
-type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S07ContractTests.cs"
-
-[[documents.evidence]]
-type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Flow/S08ContractTests.cs"
-
 # 变异测试查出的零覆盖读口与执行期分叉补测（不属于 S 系列）
 [[documents.evidence]]
 type = "test"
@@ -90,6 +78,11 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ExecutionFallbackTes
 [[documents.evidence]]
 type = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RunStoreReadPathTests.cs"
+
+# 批后复查：批准后执行前重走 GateAsync（正本 §3.5 第 4 条）
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/编排约束Tests.cs"
 
 [[documents.fact]]
 claim = "默认动作域是 ERP；换域只改这一项，底座源码不动"

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!--
+    动作编排（链外第二格）：把 N 条动作闸链串成一次可复核的业务流程。
+    只做四件事——顺序、参数交接、挂起传播、终态归并。
+    不做判定 / 审批 / 幂等 / 审计 / 补偿：那些仍归每条链自己的动作闸。
+    铁律：只依赖 Core.Ports；不得引用 Domains；不得出现业务词（AC-02）；
+    不得引用 MAF Workflows（它的图编的是 agent/function 执行路径，不带审批挂起与派生请求号）。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Ports\AgentWorkbench.Ports.csproj" />
+  </ItemGroup>
+</Project>

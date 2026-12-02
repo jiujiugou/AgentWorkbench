@@ -19,6 +19,9 @@
     <Project Path="src/Core/Tools/AgentWorkbench.Tools.Mcp/AgentWorkbench.Tools.Mcp.csproj" />
     <Project Path="src/Core/Actions/AgentWorkbench.ActionGateway/AgentWorkbench.ActionGateway.csproj" />
   </Folder>
+  <Folder Name="/src/Core/ActionOrchestration/">
+    <Project Path="src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/AgentWorkbench.ActionOrchestration.csproj" />
+  </Folder>
   <Folder Name="/src/Core/Knowledge/">
     <Project Path="src/Core/Knowledge/AgentWorkbench.Knowledge.Abstractions/AgentWorkbench.Knowledge.Abstractions.csproj" />
   </Folder>
@@ -35,6 +38,7 @@
     <Project Path="src/Implementations/AgentWorkbench.Documents/AgentWorkbench.Documents.csproj" />
   </Folder>
   <Folder Name="/src/Domains/">
+    <Project Path="src/Domains/Procurement/AgentWorkbench.Procurement.csproj" />
     <Project Path="src/Domains/Erp/AgentWorkbench.Erp.csproj" />
     <Project Path="src/Domains/FakeActionSet/AgentWorkbench.FakeActionSet.csproj" />
     <Project Path="src/Domains/Gitea/AgentWorkbench.Gitea.csproj" />
@@ -46,6 +50,7 @@
     <Project Path="tests/AgentWorkbench.ArchitectureTests/AgentWorkbench.ArchitectureTests.csproj" />
     <Project Path="tests/AgentWorkbench.ApplicationTests/AgentWorkbench.ApplicationTests.csproj" />
     <Project Path="tests/AgentWorkbench.UnitTests/AgentWorkbench.UnitTests.csproj" />
+    <Project Path="tests/AgentWorkbench.EndToEndTests/AgentWorkbench.EndToEndTests.csproj" />
     <Project Path="tests/AgentWorkbench.TestKit/AgentWorkbench.TestKit.csproj" />
   </Folder>
 </Solution>

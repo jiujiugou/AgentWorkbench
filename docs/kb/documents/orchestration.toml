@@ -1,0 +1,64 @@
+# 动作编排（链外第二格：一组副作用）
+# 字段含义见 docs/TOML模板.md；这里只存关系、证据与带 expect 的事实。
+
+[[documents]]
+path = "docs/core/动作编排.md"
+watch = [
+  "src/Core/ActionOrchestration/**",                                     # 编排本身只有顺序/交接/挂起/终态四件事
+  "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/**",           # 编排的行为判据与边界约束
+  "tests/AgentWorkbench.UnitTests/Domains/Procurement/**",                # 合成域：四环示范 + 多角色约束
+  "tests/AgentWorkbench.ApplicationTests/ActionGateway/OrchestrationRestartTests.cs",  # 跨进程恢复
+]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionFlow.cs"
+symbols = ["Handoff", "FlowStep", "ActionFlow", "FlowStepOutcome", "FlowStates", "FlowResult"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+symbols = ["ActionOrchestrator", "SubmitAsync"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Domains/Procurement/ProcurementActionSpecs.cs"
+symbols = ["ProcurementActionSpecs", "DraftKey", "SubmitKey", "ReceiveKey", "ReconcileKey"]
+
+# 执行器的四件事：顺序、交接、挂起传播、终态归并
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+
+# 编排对动作闸的假设：快照不被改、五字段可串、批后复查
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/编排约束Tests.cs"
+
+# 合成域：四环走完、挂起传播、批后恢复、多角色约束
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.cs"
+
+# 跨进程：四环跨三次重启仍只有一张采购单
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/OrchestrationRestartTests.cs"
+
+[[documents.fact]]
+claim = "执行器行为判据 10 条（三步全成、挂起零提交、失败不补偿、回放恢复、请求号来源、顺序不可改、三个构造守卫、取消零提交）"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
+expect = 10
+
+[[documents.fact]]
+claim = "编排对动作闸的边界约束 5 条（快照不改、五字段可串、批后复查、单入口工具、checkpoint 跨上下文）"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/编排约束Tests.cs"
+expect = 5
+
+[[documents.fact]]
+claim = "合成采购域的四环流程判据 6 条（两次批准走完、挂起全停、批后恢复不重做、批后撤权被挡、多角色被挡、无权限入口被拒）"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.cs"
+expect = 6

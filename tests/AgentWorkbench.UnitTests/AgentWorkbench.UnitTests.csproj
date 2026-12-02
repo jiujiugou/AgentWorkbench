@@ -3,10 +3,15 @@
        不按流程、不按层级分项目——「这个测试测谁」由目录位置回答，不由项目名回答。
 
        目录约定（与 src/ 一一对应，新增测试按被测类在 src/ 的位置放）：
-         Core/Actions            ↔ src/Core/Actions/AgentWorkbench.ActionGateway
-         Core/Runtime/Tools      ↔ src/Core/Runtime/AgentWorkbench.Runtime.Tools
-         Core/Memory/Persistence ↔ src/Implementations/AgentWorkbench.Memory.Persistence
-         Host/Actions            ↔ src/Host/AgentWorkbench.Webapi/Actions
+         Core/Actions             ↔ src/Core/Actions/AgentWorkbench.ActionGateway
+         Core/Runtime/Tools       ↔ src/Core/Runtime/AgentWorkbench.Runtime.Tools
+         Core/Memory/Persistence  ↔ src/Implementations/AgentWorkbench.Memory.Persistence
+         Host/Actions             ↔ src/Host/AgentWorkbench.Webapi/Actions
+         Host/Auth                ↔ src/Host/AgentWorkbench.Webapi/Auth
+         Host/Problems            ↔ src/Host/AgentWorkbench.Webapi/Problems
+         Host/Conversations       ↔ src/Host/AgentWorkbench.Webapi/Conversations
+         Host/Controllers         ↔ src/Host/AgentWorkbench.Webapi/Controllers
+         Host/Hubs                ↔ src/Host/AgentWorkbench.Webapi/Hubs
 
        ⚠ 合并 CoreTests 与 HostTests 后，原先靠项目引用表达的那条边界
        （「内核测试不得引用 Host / Domains / Webapi」）不再由 csproj 守住。
@@ -32,7 +37,6 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
     <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.14" />
     <PackageReference Include="Microsoft.Extensions.FileProviders.Abstractions" Version="10.0.14" />
-    <PackageReference Include="Microsoft.Agents.AI.Workflows" Version="1.23.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -41,6 +45,8 @@
     <ProjectReference Include="..\..\src\Core\Foundation\AgentWorkbench.Shared\AgentWorkbench.Shared.csproj" />
     <ProjectReference Include="..\..\src\Core\Ports\AgentWorkbench.Ports.csproj" />
     <ProjectReference Include="..\..\src\Core\Actions\AgentWorkbench.ActionGateway\AgentWorkbench.ActionGateway.csproj" />
+    <ProjectReference Include="..\..\src\Core\ActionOrchestration\AgentWorkbench.ActionOrchestration\AgentWorkbench.ActionOrchestration.csproj" />
+    <ProjectReference Include="..\..\src\Domains\Procurement\AgentWorkbench.Procurement.csproj" />
     <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.ExecutionControl\AgentWorkbench.Runtime.ExecutionControl.csproj" />
     <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Context\AgentWorkbench.Runtime.Context.csproj" />
     <ProjectReference Include="..\..\src\Core\Runtime\AgentWorkbench.Runtime.Model\AgentWorkbench.Runtime.Model.csproj" />

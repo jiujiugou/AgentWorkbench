@@ -1,0 +1,66 @@
+using System.Text.Json;
+using AgentWorkbench.Ports;
+
+namespace AgentWorkbench.ActionOrchestration;
+
+/// <summary>
+/// 动作编排（链外第二格）的执行器：把 N 条动作闸链按业务定义的顺序串成一次可复核流程。
+/// <para>
+/// 只做四件事——顺序、参数交接、挂起传播、终态归并。判定、审批、幂等、审计、补偿
+/// 都不在这里：每一步仍是提交给 <see cref="IActionRunSubmitter"/> 的一条完整动作闸链，
+/// 四道判定与批后复查由动作闸做，「同一请求号只出一条」由动作闸的幂等做，五字段由动作闸写。
+/// </para>
+/// <para>
+/// 无状态是刻意的：本类不持有「哪步已完成」的台账。恢复时调用方重新 SubmitAsync，
+/// 已完成的步骤因请求号不变而被动作闸幂等回放（返回既有终态、零外部副作用），
+/// 编排据此跳过交接、继续下一步。放行判据始终留在动作闸的 checkpoint 与审计里，
+/// 不在编排自己的内存或状态表里——台账被当成判据是这一格最容易犯的错。
+/// </para>
+/// </summary>
+public sealed class ActionOrchestrator(IActionRunSubmitter submitter)
+{
+    /// <summary>
+    /// 驱动一次流程。返回流程级终态。
+    /// <paramref name="subject"/> 由宿主作用域提供，编排不猜身份。
+    /// <paramref name="requestIdForStep"/> 由宿主按步骤序号派生稳定请求号——
+    /// 编排不自己造号，也不读工具参数里的同名字段（那是模型的输入，不可信）。
+    /// </summary>
+    public async ValueTask<FlowResult> SubmitAsync(
+        ActionFlow flow,
+        string subject,
+        Func<int, string> requestIdForStep,
+        CancellationToken ct)
+    {
+        var completed = new List<FlowStepOutcome>();
+        var handoff = new Handoff(null, default);
+
+        for (var i = 0; i < flow.Steps.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var step = flow.Steps[i];
+            var requestId = requestIdForStep(i);
+            var arguments = step.Arguments(handoff);
+            var request = new ActionRequest(requestId, subject, step.ActionKey, arguments, requestId);
+
+            var result = await submitter.SubmitDeferredAsync(request, ct);
+            var outcome = new FlowStepOutcome(i, step.ActionKey, result);
+
+            // 挂起传播：一步在等人批，后续所有步都不能动手。整条链停在这一步。
+            // 外部零调用由动作闸保证（pending 是它的返回值），这里只负责「不再提交后续」。
+            if (string.Equals(result.Status, ActionStatuses.Pending, StringComparison.Ordinal))
+                return new FlowResult(flow.FlowId, FlowStates.Suspended, completed, outcome);
+
+            // 失败 / 拒绝：停后续、标记失败、列出已完成的证据。不补偿——
+            // 补偿是对对方系统的又一次写，须由动作域定义成独立动作、由人发起，编排不许自动调。
+            if (string.Equals(result.Status, ActionStatuses.Failed, StringComparison.Ordinal) ||
+                string.Equals(result.Status, ActionStatuses.Rejected, StringComparison.Ordinal))
+                return new FlowResult(flow.FlowId, FlowStates.Failed, completed, outcome);
+
+            // 成功：把这一步在对方系统里的外部单号交给下一步。交接只传通用两样，不读业务字段。
+            completed.Add(outcome);
+            handoff = new Handoff(result.ExternalId, result.Data);
+        }
+
+        return new FlowResult(flow.FlowId, FlowStates.Completed, completed, null);
+    }
+}

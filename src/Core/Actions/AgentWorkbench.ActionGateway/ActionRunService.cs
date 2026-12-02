@@ -105,12 +105,30 @@ public sealed class ActionRunService : IActionRunAdmin
             ActionResults.Empty);
     }
 
-    /// <summary>人工同意后恢复执行。返回 null 表示没有该 request_id 的待审记录。</summary>
+    /// <summary>
+    /// 人工同意后恢复执行。返回 null 表示没有该 request_id 的待审记录。
+    ///
+    /// 批后复查（正本 §3.5 第 4 条）：审批通过后、真正提交前，必须重新检查幂等与四道闸。
+    /// 挂起期间权限可能撤销、业务条件可能变化、spec 可能下线——原审批不能沿用。
+    /// 复查不过就落终态、出队列、执行体零调用、零外部调用。
+    /// 与 <see cref="SubmitDeferredAsync"/> 共用同一个 <see cref="GateAsync"/>，判据只有一份。
+    /// </summary>
     public async ValueTask<ActionResult?> ApproveAsync(string requestId, string approver, CancellationToken ct)
     {
         var request = await LoadPendingAsync(requestId, ct);
         if (request is null)
             return null;
+
+        // 复查在 Resume 之前，与首次提交共用同一份 GateAsync。复查不过走拒绝收口：
+        // 先落终态再出队列（与 RejectAsync 同序），宁可留幽灵待办也不让结果没落就清队。
+        var blocked = await GateAsync(request, ct);
+        if (blocked is not null)
+        {
+            await WriteAsync(request, "approval", "deny", blocked.Code, approver, null, ct);
+            await _store.SaveResultAsync(blocked, ct);
+            await _store.ResumeAsync(requestId, ct);
+            return blocked;
+        }
 
         var spec = await _actionSet.Specs.FindAsync(request.ActionKey, ct);
         if (spec is null)
