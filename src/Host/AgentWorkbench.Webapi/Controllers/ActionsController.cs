@@ -22,20 +22,20 @@ public sealed class ActionsController : ControllerBase
     private readonly IActionRunStore _store;
     private readonly IActionSubjectProvider _subjects;
     private readonly IActionHistoryQuery _history;
-    private readonly IActionSet _actionSet;
+    private readonly IActionSetResolver _resolver;
 
     public ActionsController(
         IActionRunAdmin service,
         IActionRunStore store,
         IActionSubjectProvider subjects,
         IActionHistoryQuery history,
-        IActionSet actionSet)
+        IActionSetResolver resolver)
     {
         _service = service;
         _store = store;
         _subjects = subjects;
         _history = history;
-        _actionSet = actionSet;
+        _resolver = resolver;
     }
 
     /// <summary>
@@ -137,7 +137,9 @@ public sealed class ActionsController : ControllerBase
                 continue;
 
             // 规格缺失不阻断列表：动作名照原样显示，但补一个 null 让人看得出「这单没有说明」。
-            var spec = await _actionSet.Specs.FindAsync(request.ActionKey, cancellationToken);
+            // 域按动作键解析：多域下「这单属于哪一家」是逐单不同的，不是全局常量。
+            var owner = _resolver.Resolve(request.ActionKey);
+            var spec = owner is null ? null : await owner.Specs.FindAsync(request.ActionKey, cancellationToken);
 
             rows.Add(new
             {
@@ -151,7 +153,7 @@ public sealed class ActionsController : ControllerBase
                 subject = request.Subject,
                 arguments = request.Arguments,
                 at = checkpoint.At,
-                actionSet = _actionSet.Name,
+                actionSet = owner?.Name ?? "unknown",
             });
         }
 

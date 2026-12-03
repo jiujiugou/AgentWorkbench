@@ -42,6 +42,7 @@
     <Project Path="src/Domains/Erp/AgentWorkbench.Erp.csproj" />
     <Project Path="src/Domains/FakeActionSet/AgentWorkbench.FakeActionSet.csproj" />
     <Project Path="src/Domains/Gitea/AgentWorkbench.Gitea.csproj" />
+    <Project Path="src/Domains/Dolibarr/AgentWorkbench.Dolibarr.csproj" />
   </Folder>
   <Folder Name="/src/Host/">
     <Project Path="src/Host/AgentWorkbench.Webapi/AgentWorkbench.Webapi.csproj" />

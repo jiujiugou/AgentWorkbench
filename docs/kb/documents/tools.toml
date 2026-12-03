@@ -65,12 +65,12 @@ path = "tests/AgentWorkbench.UnitTests/Core/Tools/Mcp/ToolFailureClassifierTests
 
 # ── 配置口径：读 appsettings 对账，不在文档里抄一份
 [[documents.fact]]
-claim = "启动实际白名单 7 项，比代码默认 6 项多 propose_action"
+claim = "启动实际白名单 8 项：代码默认 6 项 + propose_action + run_action_flow"
 check = "json"
 path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
 json_path = "Harness:Tools:Whitelist"
-expect_count = 7
-expect_contains = ["propose_action", "mcp__rag__*", "calculator"]
+expect_count = 8
+expect_contains = ["propose_action", "run_action_flow", "mcp__rag__*", "calculator"]
 
 [[documents.fact]]
 claim = "审批默认 Auto"

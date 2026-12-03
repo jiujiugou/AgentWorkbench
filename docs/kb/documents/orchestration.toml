@@ -46,10 +46,10 @@ type = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/OrchestrationRestartTests.cs"
 
 [[documents.fact]]
-claim = "执行器行为判据 10 条（三步全成、挂起零提交、失败不补偿、回放恢复、请求号来源、顺序不可改、三个构造守卫、取消零提交）"
+claim = "执行器行为判据 12 条（三步全成、第二个域换域驱动、挂起零提交、失败不补偿、回放恢复、请求号来源、顺序不可改、三个构造守卫、取消零提交、未知状态停链）"
 check = "test-count"
 path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/ActionOrchestratorTests.cs"
-expect = 10
+expect = 12
 
 [[documents.fact]]
 claim = "编排对动作闸的边界约束 5 条（快照不改、五字段可串、批后复查、单入口工具、checkpoint 跨上下文）"
@@ -58,7 +58,7 @@ path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/编排约束Test
 expect = 5
 
 [[documents.fact]]
-claim = "合成采购域的四环流程判据 6 条（两次批准走完、挂起全停、批后恢复不重做、批后撤权被挡、多角色被挡、无权限入口被拒）"
+claim = "合成采购域的四环流程判据 8 条（两次批准走完、挂起全停、批后恢复不重做、回放带回同一单号、收货数据带上游单号、批后撤权被挡、多角色被挡、无权限入口被拒）"
 check = "test-count"
 path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.cs"
-expect = 6
+expect = 8

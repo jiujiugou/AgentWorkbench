@@ -1,6 +1,8 @@
 namespace AgentWorkbench.Webapi.Actions;
 
 using AgentWorkbench.ActionGateway;
+using AgentWorkbench.ActionOrchestration;
+using AgentWorkbench.Dolibarr;
 using AgentWorkbench.Erp;
 using AgentWorkbench.Gitea;
 using AgentWorkbench.LabBooking;
@@ -22,6 +24,15 @@ public static class ActionServiceCollectionExtensions
 {
     /// <summary>换域开关。AC-01 的验收动作就是改这一个配置，src/Core 一行不动。</summary>
     public const string ActionSetConfigKey = "Actions:ActionSet";
+
+    /// <summary>
+    /// 多域开关：逗号分隔的域名列表（企业同时接多套业务系统时用）。
+    /// 非空时优先于 <see cref="ActionSetConfigKey"/>；为空则退回单域，行为与从前一致。
+    ///
+    /// <b>本项只决定「装哪几个域」，不决定「哪个动作属于谁」。</b>
+    /// 后者由各域自己声明的 Specs 在装配期建表得出（见 <see cref="ActionSetRegistry"/>）。
+    /// </summary>
+    public const string ActionSetsConfigKey = "Actions:ActionSets";
 
     /// <summary>存储开关：Sqlite（默认，重启不丢）/ InMemory（仅本地演练与诊断）。</summary>
     public const string StoreConfigKey = "Actions:Store";
@@ -45,6 +56,7 @@ public static class ActionServiceCollectionExtensions
     public const string ErpActionSetName = "ErpActionSet";
     public const string FakeActionSetName = "FakeActionSet";
     public const string GiteaActionSetName = "GiteaActionSet";
+    public const string DolibarrActionSetName = "DolibarrActionSet";
 
     public static IServiceCollection AddNitroActions(this IServiceCollection services, IConfiguration configuration)
     {
@@ -77,18 +89,51 @@ public static class ActionServiceCollectionExtensions
             services.AddSingleton<IActionHistoryQuery>(sp => sp.GetRequiredService<InMemoryTraceStore>());
         }
 
-        services.AddSingleton<IActionSet>(sp => ResolveActionSet(configuration, sp));
+        // 域解析表：装配期从各域自己的 Specs 建 actionKey → 域 的映射。
+        // 这是「域从哪来」的唯一来源，判定路径（四道闸、执行、查证）全部经它解析。
+        // 动作键冲突在此直接抛出，宿主起不来——宁可启动失败，也不要运行时按装配顺序静默覆盖。
+        services.AddSingleton<IActionSetResolver>(sp => new ActionSetRegistry(ResolveActionSets(configuration, sp)));
+
+        // 主域（装配列表的第一个）：只为「只读一个域」的既有调用方保留（测试夹具、诊断）。
+        // 判定路径一律走 IActionSetResolver，不经这里——否则又会出现「域有两个真值来源」。
+        services.AddSingleton<IActionSet>(sp => sp.GetRequiredService<IActionSetResolver>().Sets[0]);
 
         // 一个实现，两个面：工具面只要提交（IActionRunSubmitter），宿主审批页要处置（IActionRunAdmin）。
         // 注册成同一个实例，是为了让「审批页看到的状态」和「工具提交进去的状态」必然同源；
         // 分面只是收窄可见范围，不产生第二份状态。
-        services.AddSingleton<ActionRunService>();
+        //
+        // 显式走解析器构造：ActionRunService 有一个「单个域」的兼容构造，
+        // 而 IActionSet 与 IActionSetResolver 都已注册，容器无法在两者间选择（会报构造歧义）。
+        // 这里点名用解析器，等于把「生产路径必须经域解析」写成装配事实，而不是靠默认行为。
+        services.AddSingleton<ActionRunService>(sp => new ActionRunService(
+            sp.GetRequiredService<IActionSetResolver>(),
+            sp.GetRequiredService<ITraceSink>(),
+            sp.GetRequiredService<IActionRunStore>(),
+            sp.GetService<IAuditQuery>()));
         services.AddSingleton<IActionRunSubmitter>(sp => sp.GetRequiredService<ActionRunService>());
         services.AddSingleton<IActionRunAdmin>(sp => sp.GetRequiredService<ActionRunService>());
 
-        // 方案第 4 步：一个「填单工具」。能力清单来自注入的 IActionSet.Specs，
-        // 工具本身业务无关，换域时自动换成新域的能力描述。
-        services.AddSingleton<IAgentToolProvider, ProposeActionTool>();
+        // 方案第 4 步：一个「填单工具」。能力清单来自全部已装配域汇总，
+        // 工具本身业务无关，装几个域就把几家的能力都写进描述。
+        //
+        // 显式工厂而非类型注册：ProposeActionTool 保留了「单个域」的兼容构造，
+        // 而 IActionSet 与 IActionSetResolver 都已注册，容器会在两个构造之间报歧义。
+        // 教训记在这儿——凡是走 DI 装配的类型，不要再给它加同参数个数的可选构造；
+        // 兼容构造只该给「测试与单域调用方直接 new」用。
+        services.AddSingleton<IAgentToolProvider>(sp => new ProposeActionTool(
+            sp.GetRequiredService<IActionSetResolver>(),
+            sp.GetRequiredService<IActionSubjectProvider>(),
+            sp.GetRequiredService<IActionRunSubmitter>(),
+            sp.GetService<IActionOriginProvider>()));
+
+        // 链外第二格：动作编排。与填单工具共用同一个 ActionRunService 实例——
+        // 编排的每一步就是一次完整的动作闸链，不另起判定、审批、幂等或审计。
+        services.AddSingleton<ActionOrchestrator>();
+        services.AddSingleton<IFlowCatalog>(sp => new FlowCatalog(
+            sp.GetRequiredService<IActionSetResolver>().Sets,
+            configuration["Actions:Gitea:DefaultOwner"] ?? "",
+            configuration["Actions:Gitea:DefaultRepo"] ?? ""));
+        services.AddSingleton<IAgentToolProvider, RunFlowTool>();
         return services;
     }
 
@@ -97,11 +142,60 @@ public static class ActionServiceCollectionExtensions
         => !string.Equals(configuration[StoreConfigKey], "InMemory", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// 换域只有这一处分支。三个域都实现同一个 <see cref="IActionSet"/>，
-    /// 而翻译工具只按接口读清单 —— 所以这里换成谁，模型看到的能力清单就变成谁的，<c>src/Core</c> 不动。
-    /// 未知名字退回 Erp（默认域）而不抛异常：配置写错时宁可跑默认域，也不要宿主起不来。
+    /// 装配哪几个域。<c>Actions:ActionSets</c> 非空时按列表装（多域）；
+    /// 为空时退回 <c>Actions:ActionSet</c> 单域，行为与从前完全一致。
     /// </summary>
-    private static IActionSet ResolveActionSet(IConfiguration configuration, IServiceProvider services)
+    private static IReadOnlyList<IActionSet> ResolveActionSets(IConfiguration configuration, IServiceProvider services)
+    {
+        var multi = configuration[ActionSetsConfigKey];
+        if (!string.IsNullOrWhiteSpace(multi))
+        {
+            var names = multi.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var built = new List<IActionSet>(names.Length);
+            foreach (var name in names)
+                built.Add(BuildActionSet(name, configuration, services));
+
+            if (built.Count > 0)
+                return built;
+        }
+
+        return [ResolveSingleActionSet(configuration, services)];
+    }
+
+    /// <summary>
+    /// 按名字建一个域，<b>名字不认识就抛异常</b>。
+    ///
+    /// 这是多域用的严格版本：列表是人手写的显式清单，出现不认识的名字只能是配错了。
+    /// 此时静默退回 Erp 会造成「以为装了两个域，实际只有一个」——
+    /// 进程照常起来、日志无异常，但所有属于那家系统的动作都会返回 unknown_action。
+    /// 多域场景下这是丢功能，不是降级，所以必须当场失败。
+    /// </summary>
+    private static IActionSet BuildActionSet(string name, IConfiguration configuration, IServiceProvider services)
+    {
+        if (string.Equals(name, FakeActionSetName, StringComparison.OrdinalIgnoreCase))
+            return new FakeActionSet();
+
+        if (string.Equals(name, GiteaActionSetName, StringComparison.OrdinalIgnoreCase))
+            return new GiteaActionSet(ReadGiteaOptions(configuration));
+
+        if (string.Equals(name, DolibarrActionSetName, StringComparison.OrdinalIgnoreCase))
+            return new DolibarrActionSet(ReadDolibarrOptions(configuration));
+
+        if (string.Equals(name, ErpActionSetName, StringComparison.OrdinalIgnoreCase))
+            return ErpActionSetWithRealTransport(configuration, services);
+
+        throw new InvalidOperationException(
+            $"未知动作域 '{name}'（来自 {ActionSetsConfigKey}）。" +
+            $"可选：{ErpActionSetName} / {FakeActionSetName} / {GiteaActionSetName} / {DolibarrActionSetName}。");
+    }
+
+    /// <summary>
+    /// 单域分支。三个域都实现同一个 <see cref="IActionSet"/>，
+    /// 而翻译工具只按接口读清单 —— 所以这里换成谁，模型看到的能力清单就变成谁的，<c>src/Core</c> 不动。
+    /// 未知名字退回 Erp（默认域）而不抛异常：只有一个域时静默降级不会丢功能，
+    /// 宁可跑默认域，也不要宿主起不来。多域不适用这条——见 <see cref="BuildActionSet"/>。
+    /// </summary>
+    private static IActionSet ResolveSingleActionSet(IConfiguration configuration, IServiceProvider services)
     {
         var name = configuration[ActionSetConfigKey];
 
@@ -110,6 +204,9 @@ public static class ActionServiceCollectionExtensions
 
         if (string.Equals(name, GiteaActionSetName, StringComparison.OrdinalIgnoreCase))
             return new GiteaActionSet(ReadGiteaOptions(configuration));
+
+        if (string.Equals(name, DolibarrActionSetName, StringComparison.OrdinalIgnoreCase))
+            return new DolibarrActionSet(ReadDolibarrOptions(configuration));
 
         return ErpActionSetWithRealTransport(configuration, services);
     }
@@ -164,6 +261,31 @@ public static class ActionServiceCollectionExtensions
             TimeoutSeconds: ReadInt(configuration["Actions:Gitea:TimeoutSeconds"], 15),
             // 写能力默认关闭（M2 只读边界）：显式配 true 才开，且开了仍要人工审批。
             AllowWrites: ReadBool(configuration["Actions:Gitea:AllowWrites"]));
+    }
+
+    /// <summary>
+    /// Dolibarr 连接参数。缺 BaseUrl / ApiKey 时返回 <see cref="DolibarrOptions.Unconfigured"/>：
+    /// 动作一律 fail-closed 且<b>零 HTTP</b>，但 <c>Specs.ListAsync()</c> 照常返回清单 ——
+    /// 所以「让模型看到业务能力清单」这件事不需要真密钥也能验证。
+    /// <para>
+    /// 密钥优先读环境变量 <c>Actions__Dolibarr__ApiKey</c>（配置系统自身就会合并），
+    /// 不写进 appsettings.json —— 那份文件是 git 跟踪的。
+    /// </para>
+    /// </summary>
+    private static DolibarrOptions ReadDolibarrOptions(IConfiguration configuration)
+    {
+        var baseUrl = configuration["Actions:Dolibarr:BaseUrl"];
+        var apiKey = configuration["Actions:Dolibarr:ApiKey"];
+        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(apiKey))
+            return DolibarrOptions.Unconfigured;
+
+        return new DolibarrOptions(
+            BaseUrl: baseUrl,
+            ApiKey: apiKey,
+            ApiPath: configuration["Actions:Dolibarr:ApiPath"] is { Length: > 0 } path ? path : "/api/index.php",
+            TimeoutSeconds: ReadInt(configuration["Actions:Dolibarr:TimeoutSeconds"], 15),
+            // 写能力默认关闭：显式配 true 才开，且开了仍要人工审批。
+            AllowWrites: ReadBool(configuration["Actions:Dolibarr:AllowWrites"]));
     }
 
     private static int ReadInt(string? raw, int fallback)

@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text.Json;
 using AgentWorkbench.Ports;
 
@@ -29,7 +30,7 @@ public sealed class ProposeActionTool : IAgentToolProvider
     public const string InvalidArgumentsJson = "invalid_arguments_json";
     public const string ActionKeyRequired = "action_key_required";
 
-    private readonly IActionSet _actionSet;
+    private readonly IActionSetResolver _resolver;
     private readonly IActionSubjectProvider _subjects;
     private readonly IActionRunSubmitter _runService;
     private readonly IActionOriginProvider? _origin;
@@ -41,22 +42,37 @@ public sealed class ProposeActionTool : IAgentToolProvider
     /// `src/Host/AgentWorkbench.Webapi/README.md`「输入身份契约」。
     /// </param>
     public ProposeActionTool(
-        IActionSet actionSet,
+        IActionSetResolver resolver,
         IActionSubjectProvider subjects,
         IActionRunSubmitter runService,
         IActionOriginProvider? origin = null)
     {
-        _actionSet = actionSet;
+        _resolver = resolver;
         _subjects = subjects;
         _runService = runService;
         _origin = origin;
+    }
+
+    /// <summary>单域便捷构造：等价于只装配一个域时的清单。供既有单域调用方与测试使用。</summary>
+    public ProposeActionTool(
+        IActionSet actionSet,
+        IActionSubjectProvider subjects,
+        IActionRunSubmitter runService,
+        IActionOriginProvider? origin = null)
+        : this(new SingleActionSetResolver(actionSet), subjects, runService, origin)
+    {
     }
 
     public IReadOnlyList<AITool> GetTools()
     {
         // 描述是静态文本，构造工具时读一次清单即可；清单是启动时注入的固定实例。
         // ListAsync 在现有实现里都是内存集合，同步取值不会引入 I/O 死锁。
-        var specs = _actionSet.Specs.ListAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+        //
+        // 汇总「全部已装配的域」：只列一个域会让第二个域的能力对模型完全不可见——
+        // 模型不会报错，它只是永远不会想到那些动作（表现就是「工具在，但没人调」）。
+        var specs = _resolver.Sets
+            .SelectMany(s => s.Specs.ListAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult())
+            .ToArray();
         Func<string, string, Task<string>> propose = ProposeAsync;
         return
         [
@@ -120,7 +136,7 @@ public sealed class ProposeActionTool : IAgentToolProvider
             "不要提供 subject / role / approver 等身份或审批字段，身份由系统从当前登录态取，填了也会被忽略。",
             "返回值只有 status、requestId、code，不含业务数据。status=pending 表示等待人工审批，不要重试、不要再次提交；",
             "status=rejected 表示被系统拒绝，按 code 如实告知用户，不要换一个能力名绕过。",
-            "能力清单（来自当前动作域）：",
+            "能力清单（来自全部已装配的动作域）：",
         };
 
         foreach (var spec in specs)
@@ -129,7 +145,7 @@ public sealed class ProposeActionTool : IAgentToolProvider
         }
 
         if (specs.Count == 0)
-            lines.Add("（当前动作域没有可用能力，任何请求都会被拒绝。）");
+            lines.Add("（当前没有任何动作域声明可用能力，任何请求都会被拒绝。）");
 
         return string.Join("\n", lines);
     }

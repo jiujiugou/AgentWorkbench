@@ -1,5 +1,6 @@
 namespace AgentWorkbench.ActionGateway;
 
+using System.Linq;
 using AgentWorkbench.Ports;
 
 /// <summary>
@@ -12,39 +13,63 @@ using AgentWorkbench.Ports;
 /// - <see cref="SubmitDeferredAsync"/> + <see cref="ApproveAsync"/> / <see cref="RejectAsync"/>：
 ///   两阶段挂起，供宿主「待办 + 同意/拒绝」最小闭环使用。挂起期间零外部调用。
 ///
-/// 共同顺序铁律：四道校验 → 审批 → 幂等领取 → 执行 → 超时只查证 → 收口。
+/// 共同顺序铁律：解析域 → 四道校验 → 审批 → 幂等领取 → 执行 → 超时只查证 → 收口。
+///
+/// <para>
+/// 域只解析一次（<see cref="ResolveOnce"/>）：一个动作进来，按 <see cref="ActionRequest.ActionKey"/>
+/// 定下归属域，之后四道闸、审批门、执行体、查证规格全部取自<b>同一个实例</b>。
+/// 这条约束是结构性的，不是习惯：四道闸必须针对同一套规则判定，
+/// 执行与查证必须落在同一家系统上——分开取值就会出现「写 A 家、查 B 家」。
+/// </para>
 /// </summary>
 public sealed class ActionRunService : IActionRunAdmin
 {
-    private readonly IActionSet _actionSet;
-    private readonly FailClosedActionGateway _gateway;
+    private readonly IActionSetResolver _resolver;
     private readonly ITraceSink _trace;
     private readonly IActionRunStore _store;
     private readonly IAuditQuery? _audit;
 
     public ActionRunService(
-        IActionSet actionSet,
+        IActionSetResolver resolver,
         ITraceSink trace,
         IActionRunStore store,
         IAuditQuery? audit = null)
     {
-        _actionSet = actionSet;
-        _gateway = FailClosedActionGateway.FromActionSet(actionSet, trace);
+        _resolver = resolver;
         _trace = trace;
         _store = store;
         _audit = audit;
     }
 
-    public string ActionSetName => _actionSet.Name;
+    /// <summary>
+    /// 单域部署的便捷构造：等价于只装配一个域的解析器。
+    /// 保留它是为了让「一个进程只接一套体系」这种真实形态不必写解析器样板，
+    /// 而不是为了让调用方绕过域解析——多域一律用上面的构造。
+    /// </summary>
+    public ActionRunService(
+        IActionSet actionSet,
+        ITraceSink trace,
+        IActionRunStore store,
+        IAuditQuery? audit = null)
+        : this(new SingleActionSetResolver(actionSet), trace, store, audit)
+    {
+    }
+
+    /// <summary>已装配的域名。多域时按装配顺序拼接，单域时与原值一致。</summary>
+    public string ActionSetName => string.Join(",", _resolver.Sets.Select(s => s.Name));
 
     /// <summary>同步审批路径：审批由注入口当场给结论。</summary>
     public async ValueTask<ActionResult> RunAsync(ActionRequest request, CancellationToken ct)
     {
-        var blocked = await GateAsync(request, ct);
+        var (set, rejected) = ResolveOnce(request);
+        if (rejected is not null)
+            return rejected;
+
+        var blocked = await GateAsync(set!, request, ct);
         if (blocked is not null)
             return blocked;
 
-        var spec = await _actionSet.Specs.FindAsync(request.ActionKey, ct);
+        var spec = await set!.Specs.FindAsync(request.ActionKey, ct);
         if (spec is null)
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.SpecNotFound);
 
@@ -56,7 +81,7 @@ public sealed class ActionRunService : IActionRunAdmin
                 ActionRunStates.PendingApproval,
                 "gate=validated;stage=awaiting-approval",
                 ct);
-            var decision = await _actionSet.Approvals.RequestAsync(request, ct);
+            var decision = await set.Approvals.RequestAsync(request, ct);
             if (!decision.Approved)
             {
                 await WriteAsync(request, "approval", "deny", decision.Reason, null, null, ct);
@@ -68,7 +93,7 @@ public sealed class ActionRunService : IActionRunAdmin
             await WriteAsync(request, "approval", "allow", decision.Reason, approver, null, ct);
         }
 
-        return await ExecuteAsync(spec, request, approver, ct);
+        return await ExecuteAsync(set, spec, request, approver, ct);
     }
 
     /// <summary>
@@ -78,16 +103,20 @@ public sealed class ActionRunService : IActionRunAdmin
     /// </summary>
     public async ValueTask<ActionResult> SubmitDeferredAsync(ActionRequest request, CancellationToken ct)
     {
-        var blocked = await GateAsync(request, ct);
+        var (set, rejected) = ResolveOnce(request);
+        if (rejected is not null)
+            return rejected;
+
+        var blocked = await GateAsync(set!, request, ct);
         if (blocked is not null)
             return blocked;
 
-        var spec = await _actionSet.Specs.FindAsync(request.ActionKey, ct);
+        var spec = await set!.Specs.FindAsync(request.ActionKey, ct);
         if (spec is null)
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.SpecNotFound);
 
         if (!spec.RequiresApproval)
-            return await ExecuteAsync(spec, request, null, ct);
+            return await ExecuteAsync(set, spec, request, null, ct);
 
         await _store.SuspendAsync(
             request.RequestId,
@@ -108,6 +137,9 @@ public sealed class ActionRunService : IActionRunAdmin
     /// <summary>
     /// 人工同意后恢复执行。返回 null 表示没有该 request_id 的待审记录。
     ///
+    /// 域从待办快照里反查：<see cref="PendingRequestCodec"/> 存了 ActionKey，
+    /// 所以跨进程重启、跨配置变更都能认出「这单属于谁」，不需要另存域标识。
+    ///
     /// 批后复查（正本 §3.5 第 4 条）：审批通过后、真正提交前，必须重新检查幂等与四道闸。
     /// 挂起期间权限可能撤销、业务条件可能变化、spec 可能下线——原审批不能沿用。
     /// 复查不过就落终态、出队列、执行体零调用、零外部调用。
@@ -119,9 +151,20 @@ public sealed class ActionRunService : IActionRunAdmin
         if (request is null)
             return null;
 
+        var (set, rejected) = ResolveOnce(request);
+        if (rejected is not null)
+        {
+            // 挂起期间该域被移出装配（配置改了）：不能假装成功，也不能凭空执行。
+            // 与拒绝收口同序——先落终态再出队列，宁可留幽灵待办也不丢结果。
+            await WriteAsync(request, "approval", "deny", rejected.Code, approver, null, ct);
+            await _store.SaveResultAsync(rejected, ct);
+            await _store.ResumeAsync(requestId, ct);
+            return rejected;
+        }
+
         // 复查在 Resume 之前，与首次提交共用同一份 GateAsync。复查不过走拒绝收口：
         // 先落终态再出队列（与 RejectAsync 同序），宁可留幽灵待办也不让结果没落就清队。
-        var blocked = await GateAsync(request, ct);
+        var blocked = await GateAsync(set!, request, ct);
         if (blocked is not null)
         {
             await WriteAsync(request, "approval", "deny", blocked.Code, approver, null, ct);
@@ -130,13 +173,13 @@ public sealed class ActionRunService : IActionRunAdmin
             return blocked;
         }
 
-        var spec = await _actionSet.Specs.FindAsync(request.ActionKey, ct);
+        var spec = await set!.Specs.FindAsync(request.ActionKey, ct);
         if (spec is null)
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.SpecNotFound);
 
         await _store.ResumeAsync(requestId, ct);
         await WriteAsync(request, "approval", "allow", "approved by human", approver, null, ct);
-        return await ExecuteAsync(spec, request, approver, ct);
+        return await ExecuteAsync(set, spec, request, approver, ct);
     }
 
     /// <summary>人工拒绝：零外部调用直接进终态。</summary>
@@ -175,18 +218,36 @@ public sealed class ActionRunService : IActionRunAdmin
         return PendingRequestCodec.TryDecode(checkpoint.ProgressBlob);
     }
 
+    /// <summary>
+    /// 域解析的唯一入口：一个动作只在这里定归属，之后不再问第二次。
+    ///
+    /// 解析不到就拒绝，且拒绝发生在任何闸、任何审计、任何外部调用之前——
+    /// 因为此时连「该用谁的规则判」都不知道，继续往下走只能靠猜。
+    /// </summary>
+    private (IActionSet? Set, ActionResult? Rejected) ResolveOnce(ActionRequest request)
+    {
+        var set = _resolver.Resolve(request.ActionKey);
+        return set is null
+            ? (null, ActionResults.Reject(request.RequestId, ActionRejectionCodes.UnknownAction))
+            : (set, null);
+    }
+
     /// <summary>幂等回放 + 四道校验。返回 null 表示可以继续；否则就是终态。</summary>
-    private async ValueTask<ActionResult?> GateAsync(ActionRequest request, CancellationToken ct)
+    private async ValueTask<ActionResult?> GateAsync(IActionSet set, ActionRequest request, CancellationToken ct)
     {
         var prior = await _store.LoadResultAsync(request.RequestId, ct);
         if (prior is not null)
             return prior with { Code = ActionSuccessCodes.ReplayedFromIdempotency };
 
-        var gate = await _gateway.SubmitAsync(request, ct);
+        // 每次请求按当次解析到的域建闸，不做缓存：FromActionSet 只捕获五个引用，
+        // 构造成本可忽略；而缓存会引入「域换了、缓存没换」这类只在重启后才显形的错。
+        var gateway = FailClosedActionGateway.FromActionSet(set, _trace);
+        var gate = await gateway.SubmitAsync(request, ct);
         return gate.Status == ActionStatuses.Validated ? null : gate;
     }
 
     private async ValueTask<ActionResult> ExecuteAsync(
+        IActionSet set,
         ActionSpec spec,
         ActionRequest request,
         string? approver,
@@ -199,12 +260,13 @@ public sealed class ActionRunService : IActionRunAdmin
             return existing ?? ActionResults.Reject(request.RequestId, ActionRejectionCodes.DuplicateClaim);
         }
 
-        var result = await _actionSet.Executor.ExecuteAsync(spec, request, ct);
+        var result = await set.Executor.ExecuteAsync(spec, request, ct);
 
         // 超时 / 状态未知 → 只查证，不重放。写动作永远不在这里被调用第二次。
+        // 查证规格与执行体取自同一个域：跨域查证问的是另一家的单号，等于没查。
         if (result.Status is ActionStatuses.Unknown or ActionStatuses.Timeout)
         {
-            var verified = await _actionSet.Executor.ExecuteAsync(_actionSet.QuerySpec, request, ct);
+            var verified = await set.Executor.ExecuteAsync(set.QuerySpec, request, ct);
             result = verified.Status == ActionStatuses.Succeeded
                 ? new ActionResult(
                     request.RequestId,

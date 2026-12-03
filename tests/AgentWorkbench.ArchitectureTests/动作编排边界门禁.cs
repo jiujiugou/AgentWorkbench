@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace AgentWorkbench.ArchitectureTests;
@@ -9,20 +10,21 @@ namespace AgentWorkbench.ArchitectureTests;
 /// <summary>
 /// 动作编排（链外第二格）的 Negative 边界：只钉「不做什么」，不钉「怎么做」。
 ///
-/// 为什么只有 Negative：本格还没有实现、没有测试，正向判据无从写起。
-/// 负向判据扫的是「不存在」，所以代码不存在时天然成立——这是无代码阶段
-/// 唯一能先立的判据。等 ③ 有代码，再补行为判据（单元测试与端到端）。
+/// 分工：行为判据在 <c>tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/</c>，
+/// 本文件只守那些「跑起来看不见、但一越界就换不了域」的结构事实——
+/// 依赖面、禁词、台账语义。结构断言是弱一档的：守得住「有没有出现」，守不住「写得对不对」。
 ///
-/// 八条边界定义里，能落成本门禁的有五条：
+/// 七条边界里能落成本门禁的：
 ///   1. 不碰 MAF Workflows（它的图编的是 agent/function 执行路径，
 ///      不带审批挂起与派生请求号，不是我们的等价物；三个 csproj 里悬空引用必须清掉）
 ///   2. 幂等判据不来自台账（编排不许读 workflow_steps.status 做放行）
 ///   3. 不自动补偿（失败后不许自己调补偿动作）
 ///   4. 不另起审计表（不许写 action_trace 的替代品）
 ///   5. 顺序不来自模型（不许从模型输出里读「下一步做什么」）
+///   6. 只引用契约层（编译期前提：换域时编排源码才可能 diff 为空）
+///   7. 不认识任何具体动作域的名字（业务字段映射归域，不归底座）
 ///
-/// 与 ContextBoundaryTests / 副作用出口门禁同类：零生产引用、扫源码文本，
-/// 是弱一档的结构断言——守得住「有没有出现」，守不住「写得对不对」。
+/// 与 ContextBoundaryTests / 副作用出口门禁同类：零生产引用、扫源码与 csproj 文本，
 /// 每条都带负控自证：同一套扫描器遇到故意构造的违规样本必须命中，
 /// 否则「零命中」就是恒真断言，没有意义。
 /// </summary>
@@ -132,7 +134,69 @@ public sealed class 动作编排边界门禁
         Assert.Contains("恢复放行由 MAF checkpoint 决定", text);
     }
 
+    // ── ⑥–⑦ 换域不改：编排只认识契约，不认识任何具体域 ────────────
+
+    /// <summary>
+    /// 编排项目的 ProjectReference 只允许一个：Core/Ports。
+    /// 引用 Domains 就把某一家企业的业务语义写进底座；引用 Persistence 把存储拖进底座；
+    /// 引用 ActionGateway 把「一次副作用」的实现和「串多次」绑死，动作闸就换不掉了。
+    /// 这是「换域零改动」在编译期唯一能硬验的部分（文档 §7.2 第 2 条）。
+    /// </summary>
+    [Fact]
+    public void 编排项目只引用契约层()
+    {
+        var root = FindRepoRoot();
+        var csproj = Path.Combine(root,
+            "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/AgentWorkbench.ActionOrchestration.csproj");
+        Assert.True(File.Exists(csproj), "找不到编排项目的 csproj，引用面无从核对。");
+
+        var refs = ParseProjectReferences(File.ReadAllText(csproj));
+        Assert.Equal(["AgentWorkbench.Ports"], refs);
+
+        // 负控：解析器必须真读得到引用，否则空集合与「只引用契约层」无从区分。
+        Assert.Equal(["AgentWorkbench.Ports"],
+            ParseProjectReferences("""<ProjectReference Include="..\..\Ports\AgentWorkbench.Ports.csproj" />"""));
+        Assert.Equal(["AgentWorkbench.Erp"],
+            ParseProjectReferences("""<ProjectReference Include="..\..\Domains\Erp\AgentWorkbench.Erp.csproj" />"""));
+    }
+
+    /// <summary>
+    /// 编排源码里不许出现任何具体动作域的名字。出现了说明它开始认识这家企业的业务，
+    /// 换一家就要改——AC-01 当场失败。扫的是剔除注释后的源码文本。
+    /// </summary>
+    [Fact]
+    public void 编排源码不含任何具体动作域的名字()
+    {
+        var root = FindRepoRoot();
+        var dir = Path.Combine(root, "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration");
+        Assert.True(Directory.Exists(dir), "编排目录不存在——禁令扫的是空气，请检查路径。");
+
+        var code = string.Join("\n", Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                     && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Select(f => StripComments(File.ReadAllText(f))));
+
+        string[] domainNames = ["Procurement", "Erp", "Gitea", "FakeActionSet", "LabAction"];
+        var hits = domainNames.Where(n => CountOccurrences(code, n) > 0).ToArray();
+
+        Assert.True(hits.Length == 0,
+            $"编排源码里出现了具体动作域的名字：{string.Join("、", hits)}。" +
+            "底座认识业务名词就换不了域——业务字段映射必须由动作域提供，编排只认 ActionKey 与交接物。");
+
+        // 负控：同一扫描器在违规样本上必须命中。
+        Assert.True(CountOccurrences("var set = new ProcurementActionSet();", "Procurement") > 0);
+        Assert.True(CountOccurrences("var t = new ErpActionSet();", "Erp") > 0);
+        Assert.True(CountOccurrences("var g = new GiteaActionSet();", "Gitea") > 0);
+    }
+
     // ── 工具 ──────────────────────────────────────────────────────
+
+    /// <summary>从 csproj 文本读出引用项目的程序集名（无扩展名的文件名）。</summary>
+    private static string[] ParseProjectReferences(string csprojText) =>
+        Regex.Matches(csprojText, @"<ProjectReference\s+Include=""([^""]+)""")
+            .Select(m => m.Groups[1].Value.Replace('\\', '/'))
+            .Select(p => Path.GetFileNameWithoutExtension(p))
+            .ToArray();
 
     private static (string Root, IReadOnlyList<string> Projects) ScanProjects()
     {

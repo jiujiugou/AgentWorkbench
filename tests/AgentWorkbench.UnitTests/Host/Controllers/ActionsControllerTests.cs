@@ -64,7 +64,8 @@ public sealed class ActionsControllerTests
             identity.AddClaim(new Claim(ClaimTypes.Name, approverDisplayName));
 
         var controller = new ActionsController(
-                service.Object, store.Object, subjects.Object, history.Object, actionSet.Object)
+                service.Object, store.Object, subjects.Object, history.Object,
+                new SingleActionSetResolver(actionSet.Object))
             .InHttp(new ClaimsPrincipal(identity));
 
         return new Rig(controller, service, store, subjects, history, actionSet);

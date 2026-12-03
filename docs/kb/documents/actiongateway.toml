@@ -92,6 +92,13 @@ json_path = "Actions:ActionSet"
 expect = "ErpActionSet"
 
 [[documents.fact]]
+claim = "多域开关默认留空（即单域）；非空时逗号分隔装多个域"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Actions:ActionSets"
+expect = ""
+
+[[documents.fact]]
 claim = "待办、领取表与终态默认落库，不是进程内存（跨重启的前提）"
 check = "json"
 path = "src/Host/AgentWorkbench.Webapi/appsettings.json"

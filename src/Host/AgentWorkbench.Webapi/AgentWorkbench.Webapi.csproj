@@ -32,9 +32,13 @@
     <!-- M1：组合根唯一允许同时引用底座端口与动作域的地方（M1 设计 §7）。 -->
     <ProjectReference Include="..\..\Core\Ports\AgentWorkbench.Ports.csproj" />
     <ProjectReference Include="..\..\Core\Actions\AgentWorkbench.ActionGateway\AgentWorkbench.ActionGateway.csproj" />
+    <!-- 链外第二格：动作编排。只有组合根引用它，Core 与 Domains 都不反向依赖。 -->
+    <ProjectReference Include="..\..\Core\ActionOrchestration\AgentWorkbench.ActionOrchestration\AgentWorkbench.ActionOrchestration.csproj" />
     <ProjectReference Include="..\..\Domains\Erp\AgentWorkbench.Erp.csproj" />
     <ProjectReference Include="..\..\Domains\FakeActionSet\AgentWorkbench.FakeActionSet.csproj" />
     <!-- 第三动作域：真实外部系统（Gitea）。加入它不改 src/Core 一行，AC-01 的异构域实证。 -->
     <ProjectReference Include="..\..\Domains\Gitea\AgentWorkbench.Gitea.csproj" />
+    <!-- 第四动作域：真实 ERP（Dolibarr 24.0.3，本机 MariaDB）。采购链七能力。 -->
+    <ProjectReference Include="..\..\Domains\Dolibarr\AgentWorkbench.Dolibarr.csproj" />
   </ItemGroup>
 </Project>

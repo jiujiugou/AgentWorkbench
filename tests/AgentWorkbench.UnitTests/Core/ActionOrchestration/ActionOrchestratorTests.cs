@@ -42,6 +42,42 @@ public sealed class ActionOrchestratorTests
         Assert.Equal("EXT-B", gate.Requests[2].Arguments.GetProperty("from").GetString());
     }
 
+    // ── 文档 §7.2-2：换一个域驱动同一编排 ─────────────────────────
+
+    /// <summary>
+    /// 第二个动作域的形态与采购域完全不同：动作名、参数名、单号格式三样都不重合，
+    /// 但驱动它的还是同一个 <see cref="ActionOrchestrator"/> 类，一行没改。
+    /// <para>
+    /// 这条能证明的到此为止：编排只认 ActionKey 与交接物，不认业务字段。
+    /// 「源码 diff 为空」比这条更硬，落成了架构门禁（编排项目只引用契约层 + 不含具体域名）。
+    /// 两者合起来才是文档 §7.2 第 2 条的可测形式——单靠测试跑通只能说明「能用」，
+    /// 不能说明「没为这个域改过」，所以必须配结构断言。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task 第二个动作域用同一编排跑通且业务字段不进底座()
+    {
+        var gate = new RecordingSubmitter(
+            Success("c0", "CLM-0001"), Success("c1", "CLM-0001"), Success("c2", "PAY-0009"));
+        var orchestrator = new ActionOrchestrator(gate);
+
+        // 差旅报销域：建单 → 审批 → 打款。与采购四环没有字段重合。
+        var flow = new ActionFlow("flow-claim", [
+            new FlowStep("claim.create", _ => Json("""{"employee":"wang","amount":320}""")),
+            new FlowStep("claim.approve", h => Json($$"""{"claim_no":"{{h.ExternalId}}"}""")),
+            new FlowStep("claim.pay", h => Json($$"""{"claim_no":"{{h.ExternalId}}","payee":"wang"}""")),
+        ]);
+
+        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"claim-{i}", default);
+
+        Assert.Equal(FlowStates.Completed, result.State);
+        Assert.Equal(["claim.create", "claim.approve", "claim.pay"],
+            gate.Requests.Select(r => r.ActionKey));
+        // 交接物只是「上一步的外部单号」：编排不知道它叫 claim_no。
+        Assert.Equal("CLM-0001", gate.Requests[1].Arguments.GetProperty("claim_no").GetString());
+        Assert.Equal("CLM-0001", gate.Requests[2].Arguments.GetProperty("claim_no").GetString());
+    }
+
     // ── 边界 2：挂起传播 ──────────────────────────────────────────
 
     /// <summary>第二步挂起：第三步一次都不提交，终态 flow_suspended，停在那一步。</summary>
@@ -160,6 +196,42 @@ public sealed class ActionOrchestratorTests
         Assert.Equal("a.one", flow.Steps[0].ActionKey);
     }
 
+    // ── 文档 §5.1：不认识的状态不许当成功 ─────────────────────────
+
+    /// <summary>
+    /// 编排的出口只有三个：待审、失败（含拒绝）、成功。前两个之外的一切都曾落到「成功」。
+    /// 但动作闸还有通过态、进行中态、超时态、未知态——它们都不是终态成功，
+    /// 一旦被当成成功，编排会拿着可能为空的单号去构造下一步参数。
+    /// <para>
+    /// 这条钉死：只有 succeeded 才往下走，其余一律停链。停链时 Stopped 保留原状态与 code，
+    /// 调用方看得见「是哪个状态不认识」，编排自己不解读它的业务含义。
+    /// </para>
+    /// </summary>
+    [Theory]
+    [InlineData(ActionStatuses.Validated)]
+    [InlineData(ActionStatuses.InProgress)]
+    [InlineData(ActionStatuses.Timeout)]
+    [InlineData(ActionStatuses.Unknown)]
+    public async Task 不认识的状态让流程失败而不是当成功往下走(string status)
+    {
+        var gate = new RecordingSubmitter(
+            Success("r0", "EXT-A"), Unrecognized("r1", status), Success("r2", "EXT-C"));
+        var orchestrator = new ActionOrchestrator(gate);
+        var flow = new ActionFlow("flow-unknown", [
+            new FlowStep("a.start", _ => Json("{}")),
+            new FlowStep("a.unknown", _ => Json("{}")),
+            new FlowStep("a.after", _ => Json("{}")),
+        ]);
+
+        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"r{i}", default);
+
+        Assert.Equal(FlowStates.Failed, result.State);
+        Assert.Equal(2, gate.Requests.Count);                 // 第三步没提交
+        Assert.Equal("a.unknown", result.Stopped!.ActionKey);
+        Assert.Equal(status, result.Stopped.Result.Status);   // 原状态原样带回
+        Assert.Single(result.Completed);                      // 只有第一步算完成
+    }
+
     // ── 边界：构造守卫与取消 ─────────────────────────────────────
 
     [Fact]
@@ -214,6 +286,10 @@ public sealed class ActionOrchestratorTests
         new(id, ActionStatuses.Rejected, ActionRejectionCodes.PermissionDenied, null, null, Json("{}"));
     private static ActionResult Replay(string id, string externalId) =>
         new(id, ActionStatuses.Succeeded, ActionSuccessCodes.ReplayedFromIdempotency, externalId, null, Json("{}"));
+
+    /// <summary>动作闸会返回、但编排不认识的态：通过态 / 进行中 / 超时 / 未知。外部单号一律为空。</summary>
+    private static ActionResult Unrecognized(string id, string status) =>
+        new(id, status, "not-a-terminal-success", null, null, Json("{}"));
 
     /// <summary>按入队顺序返回结果；记录每次提交的整张请求。返回数用尽时抛，暴露「多提交了一步」。</summary>
     private sealed class RecordingSubmitter : IActionRunSubmitter

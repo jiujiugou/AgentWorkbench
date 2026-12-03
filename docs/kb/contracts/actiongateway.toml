@@ -144,3 +144,20 @@ path = "tests/AgentWorkbench.UnitTests/Core/Tools/Builtin/ProposeActionToolTests
 cases = ["工具参数里塞身份字段也不会被采用", "取不到登录态时直接拒绝且不进提交面", "请求号只按宿主作用域算_参数里的同名项不作数"]
 strength = "入口级：造 IActionSet / IActionSubjectProvider / IActionOriginProvider / 捕获型 submitter 四件假件，断言提交面收到的 Subject 恒为登录态、身份缺失时不递单、请求号与幂等键都由宿主作用域派生（参数里伪造的 subject / client_message_id 一律不读）"
 mutation = "让 ProposeAsync 优先读参数里的 subject / client_message_id → 塞身份那条与请求号那条同时红（2026-11-30 变异实测）"
+
+[[contract]]
+id = "ACT-MULTIDOMAIN-001"
+section = "3.3"
+document = "docs/core/动作闸.md"
+statement = "同时装配多个域时，一个动作只在它被解析到的那个域内走完四道闸与执行；不属于任何域的动作键在入口拒绝，四道闸与执行体均零调用"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
+impl_symbols = ["ResolveOnce", "GateAsync", "ExecuteAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/MultiDomainRoutingTests.cs"
+cases = ["两个域的请求各自走各自的四道闸与执行体", "未知动作键在进入任何闸之前被拒绝_零外部调用", "挂起恢复按待办里的动作键找回原域", "两个域声明同一个动作键时装配失败_并点名两方", "工具描述汇总所有域的能力"]
+strength = "双域假件：两个独立的测试域各有自己的桩与计数执行体，断言 A 的请求只增加 A 的计数、B 的请求只增加 B 的计数，且权限闸收到的动作键与各自域一致。单域下这些断言恒真（域被绑几次都是同一个），所以必须有第二个域才证得住"
+mutation = "把 GateAsync 的 `FromActionSet(set, _trace)` 改回 `FromActionSet(_resolver.Sets[0], _trace)`（即构造时固定第一个域）→ 两个域各走各的、挂起恢复两条同时红（2026-12-03 变异实测，5 条中红 2 条，其余 3 条守的是入口拒绝与装配期约束，不受该变异影响）"
+[[contract.evidence]]
+kind = "gap"
+reason = "只有假件双域。两个真实外部系统同时装在同一个进程里跑通，尚未验证——现实约束是没有可用的第二套真实系统（ERPNext 试用站已过期，Gitea 单域已真连但无第二个真域配对）"

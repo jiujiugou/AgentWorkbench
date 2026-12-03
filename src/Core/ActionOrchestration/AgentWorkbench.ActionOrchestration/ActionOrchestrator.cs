@@ -50,10 +50,13 @@ public sealed class ActionOrchestrator(IActionRunSubmitter submitter)
             if (string.Equals(result.Status, ActionStatuses.Pending, StringComparison.Ordinal))
                 return new FlowResult(flow.FlowId, FlowStates.Suspended, completed, outcome);
 
-            // 失败 / 拒绝：停后续、标记失败、列出已完成的证据。不补偿——
-            // 补偿是对对方系统的又一次写，须由动作域定义成独立动作、由人发起，编排不许自动调。
-            if (string.Equals(result.Status, ActionStatuses.Failed, StringComparison.Ordinal) ||
-                string.Equals(result.Status, ActionStatuses.Rejected, StringComparison.Ordinal))
+            // 除挂起外，只有「成功」才算这一步成了——这是 fail-closed，不是逐个枚举状态。
+            // 拒绝与失败走同一出口（§5.2）：编排不解读业务错误的含义，区别留在 ActionResult 里。
+            // 动作闸还有通过态、进行中态、超时态、未知态，以及将来可能新增的状态：
+            // 它们都不是终态成功，一律停链，绝不拿可能为空的外部单号去构造下一步参数。
+            // 也别指望这里补一次「抵消」：补偿是对对方系统的又一次写，
+            // 必须由动作域定义成独立动作、走它自己的四道闸与审批、由人决定发起（§5.3）。
+            if (!string.Equals(result.Status, ActionStatuses.Succeeded, StringComparison.Ordinal))
                 return new FlowResult(flow.FlowId, FlowStates.Failed, completed, outcome);
 
             // 成功：把这一步在对方系统里的外部单号交给下一步。交接只传通用两样，不读业务字段。

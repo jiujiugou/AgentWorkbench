@@ -7,6 +7,13 @@ namespace AgentWorkbench.Ports;
 public static class ActionRejectionCodes
 {
     public const string SpecNotFound = "spec_not_found";
+
+    /// <summary>
+    /// 没有任何已装配的动作域声明过这个动作键。
+    /// 与 <see cref="SpecNotFound"/> 分开：前者是「这个系统里根本没有这个动作」，
+    /// 后者是「域认这个动作，但它自己的清单里查不到」。排查时这两句意义完全不同。
+    /// </summary>
+    public const string UnknownAction = "unknown_action";
     public const string SchemaInvalid = "schema_invalid";
     public const string PermissionDenied = "permission_denied";
     public const string BusinessRuleDenied = "business_rule_denied";

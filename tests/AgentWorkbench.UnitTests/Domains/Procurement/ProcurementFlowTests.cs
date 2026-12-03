@@ -99,6 +99,68 @@ public sealed class ProcurementFlowTests
         Assert.Equal(1, set.Ledger.ReconcileCallCount);
     }
 
+    // ── 文档 §2.3 第 2 条：回放必须带回同一个外部单号 ─────────────
+
+    /// <summary>
+    /// 恢复时编排从头提交，已完成的步骤被动作闸幂等回放。回放必须带回**同一个**外部单号，
+    /// 否则编排在交接处拿不到值，链就断在第二步——这是动作闸对编排的隐含承诺（§5.4）。
+    /// 只断言「非空」不够：一个新建的号也能非空，但那意味着又出了一张单。
+    /// </summary>
+    [Fact]
+    public async Task 幂等回放返回同一外部单号供编排继续交接()
+    {
+        var (orchestrator, service, set, trace) = Build();
+        var flow = FourStepFlow();
+        string Id(int i) => $"flow-replay-{i}";
+
+        var first = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        Assert.Equal(FlowStates.Suspended, first.State);       // 停在 po.submit
+
+        var approved = await service.ApproveAsync(first.Stopped!.Result.RequestId, "mgr@purchasing", default);
+        Assert.Equal(ActionStatuses.Succeeded, approved!.Status);
+        var poFromExecution = approved.ExternalId;
+        Assert.False(string.IsNullOrEmpty(poFromExecution));
+
+        // 再走一次：草稿与提交都靠回放，编排据此拿到同一个采购单号继续往下。
+        var again = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+
+        var submitReplay = again.Completed.Single(o => o.ActionKey == ProcurementActionSpecs.SubmitKey);
+        Assert.Equal(ActionSuccessCodes.ReplayedFromIdempotency, submitReplay.Result.Code);
+        Assert.Equal(poFromExecution, submitReplay.Result.ExternalId);  // 逐字相同，不是「另一个非空号」
+        Assert.Equal(1, set.Ledger.OrderCount);                          // 也没有第二张单
+    }
+
+    // ── 文档 §2.3 第 4 条：结果数据要带够下游字段 ─────────────────
+
+    /// <summary>
+    /// 交接只有一格（最近一步的单号 + 结果数据），所以跨步取数只能靠前一步把上游单号带在 Data 里。
+    /// 四环里对账要的是采购单号，不是收货单号——它只能从收货返回的 Data 里取。
+    /// 这条钉住合成域的这份自觉：收货的结果数据必须带 po_no，否则换一个不带它的域，链当场断。
+    /// </summary>
+    [Fact]
+    public async Task 收货结果数据带着上游单号_对账才取得回采购单()
+    {
+        var (orchestrator, service, set, trace) = Build();
+        var flow = FourStepFlow();
+        string Id(int i) => $"flow-data-{i}";
+
+        var first = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        await service.ApproveAsync(first.Stopped!.Result.RequestId, "mgr@purchasing", default);
+
+        // 这一轮：草稿与提交回放，收货首次执行，对账挂起。
+        var second = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        Assert.Equal(FlowStates.Suspended, second.State);
+
+        var submit = second.Completed.Single(o => o.ActionKey == ProcurementActionSpecs.SubmitKey);
+        var receive = second.Completed.Single(o => o.ActionKey == ProcurementActionSpecs.ReceiveKey);
+
+        Assert.Equal(JsonValueKind.Object, receive.Result.Data.ValueKind);
+        Assert.True(receive.Result.Data.TryGetProperty("po_no", out var poNo),
+            "收货结果数据里没有 po_no——对账环拿不到采购单号，交接就断了。");
+        Assert.Equal(submit.Result.ExternalId, poNo.GetString());
+        Assert.StartsWith("RC-", receive.Result.ExternalId);
+    }
+
     // ── 批后复查：挂起期间权限撤销挡住执行 ────────────────────────
 
     [Fact]
