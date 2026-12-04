@@ -61,6 +61,11 @@
     <!-- Implementations（Core 的实现侧，属内核单元） -->
     <ProjectReference Include="..\..\src\Implementations\AgentWorkbench.Persistence\AgentWorkbench.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Implementations\AgentWorkbench.Memory.Persistence\AgentWorkbench.Memory.Persistence.csproj" />
+    <!-- RAG 链：抽象在 Core/Knowledge，实现在 Knowledge.Local，摄取在 Documents。
+         三者合起来才是一条链，所以测试统一放 Core/Tools/Rag，不按某个 src 位置镜像。 -->
+    <ProjectReference Include="..\..\src\Core\Knowledge\AgentWorkbench.Knowledge.Abstractions\AgentWorkbench.Knowledge.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Implementations\AgentWorkbench.Knowledge.Local\AgentWorkbench.Knowledge.Local.csproj" />
+    <ProjectReference Include="..\..\src\Implementations\AgentWorkbench.Documents\AgentWorkbench.Documents.csproj" />
     <!-- Host -->
     <ProjectReference Include="..\..\src\Host\AgentWorkbench.Webapi\AgentWorkbench.Webapi.csproj" />
   </ItemGroup>

@@ -7,20 +7,20 @@
 id = "ACT-GATE-001"
 section = "2.1"
 document = "docs/core/动作闸.md"
-statement = "四道校验严格按序，任一道拒绝时后续判定与外部执行体均零调用"
+statement = "五道校验严格按序，任一道拒绝时后续判定与外部执行体均零调用"
 impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/FailClosedActionGateway.cs"
 impl_symbols = ["SubmitAsync"]
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Actions/ActionRunServiceTests.cs"
-cases = ["四道校验任一拒绝时执行体零调用"]
-strength = "编排级：四道各自注入拒绝（另加一道审计写不进去），断言结论码对得上且计数执行体 Calls == 0。放在编排层而不是网关层，是因为网关不持有 IActionExecutor——在网关那里断言零调用是结构上恒真的空话"
+cases = ["五道校验任一拒绝时执行体零调用"]
+strength = "编排级：四道各自注入拒绝（另加一道审计写不进去，制度闸的拒绝零调用判据在 ACT-POLICY-001），断言结论码对得上且计数执行体 Calls == 0。放在编排层而不是网关层，是因为网关不持有 IActionExecutor——在网关那里断言零调用是结构上恒真的空话"
 mutation = "把 GateAsync 的 `return gate;` 改成 `return null;` → 四个分支全红（拒绝后照旧执行）；把审计写入失败的判断去掉 → audit 分支红（2026-11-30 变异实测，一次改两处共红 5 条）"
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Actions/FailClosedActionGatewayTests.cs"
-cases = ["四道全过时四条轨迹按序齐全且结论非空", "规格未注册时审计记为拒绝并带上拒绝码", "业务规则拒绝时理由落进审计轨迹"]
-strength = "模块级：同一网关直连三类注入件，断言四条轨迹的阶段序列与各自的结论串。看轨迹本身说不说得清（空结论等于审计五字段里的归因丢了）"
+cases = ["五道全过时五条轨迹按序齐全且结论非空", "规格未注册时审计记为拒绝并带上拒绝码", "业务规则拒绝时理由落进审计轨迹"]
+strength = "模块级：同一网关直连三类注入件，断言五条轨迹的阶段序列与各自的结论串（未声明依据时制度闸记 skip）。看轨迹本身说不说得清（空结论等于审计五字段里的归因丢了）"
 mutation = "把任一格的断言串（deny / gateway passed / 业务规则理由）改成空串 → 对应用例变红（2026-11-26 变异实测，三处各红一条）"
 
 [[contract]]
@@ -36,6 +36,20 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTes
 cases = ["S4_轨迹写不进去时网关拒绝且零外部调用"]
 strength = "落库臂：真 SQLite 临时库，存储不可用时同样拒绝"
 mutation = "同上"
+
+[[contract]]
+id = "ACT-POLICY-001"
+section = "2.1"
+document = "docs/core/动作闸.md"
+statement = "制度闸（第五道）在业务规则之后、审计之前按序执行：声明了依据的动作在闸缺席或判不出时拒绝（policy_unavailable）、库里无依据时拒绝（policy_no_basis）、判定模糊时升级人工（即使该动作免审批）；审批复查时人已在场，weak 由人定夺但 no_basis 照常拒绝；未声明依据的动作跳过并留 skip 轨迹"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/FailClosedActionGateway.cs"
+impl_symbols = ["SubmitWithPolicyAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/PolicyGateTests.cs"
+cases = ["P1_未声明依据跳过制度闸且留痕", "P2_有明确依据放行且引用落审计", "P3_判定模糊强制升级人工_即使动作免审批", "P4_库里没有依据拒绝自动执行_执行体零调用", "P5_判定基础设施不可用拒绝_不放行", "P6_声明了依据但闸未接线_拒绝而非放行", "P7_审批在场时判定模糊由人定夺", "P8_复查时制度改版判无依据_批了也拒绝", "P9_同步审批入口同样被制度闸升级"]
+strength = "模块级：与生产工厂同一份 GateAsync（TestHarness 走解析器构造），四个出口 + 闸缺席 + 两个审批入口 + 复查改版共九条，全部断言终态码与执行体计数"
+mutation = "把 SubmitWithPolicyAsync 里 `case PolicyOutcomes.Weak: escalated = true` 改成 false → P3/P9 红其余 7 绿（2026-12-04 变异实测）；outcome 字符串映射改坏不变红——escalation 由 switch 决定，说明轨迹文案不是判据所在"
 
 [[contract]]
 id = "ACT-APPROVAL-001"
@@ -55,13 +69,13 @@ kind = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Actions/ActionRunServiceTests.cs"
 cases = ["挂起后的待办能把提交时的请求原样取回", "校验未通过的请求不会被挂起", "挂起时审计记下待审结论而不是空轨迹"]
 strength = "模块级：挂起时执行体是一个被调用就抛的桩，所以「挂起期间零调用」是抛出来的而不是数出来的；同时验挂起写的快照能被原样取回（取不回则审批页永久挂单）"
-mutation = "把挂起时的快照编码换成空串 → 第一条红（取回为 null）；跳过四道校验直接挂起 → 第二条红；待审轨迹结论置空 → 第三条红（2026-11-26 变异实测）"
+mutation = "把挂起时的快照编码换成空串 → 第一条红（取回为 null）；跳过五道校验直接挂起 → 第二条红；待审轨迹结论置空 → 第三条红（2026-11-26 变异实测）"
 
 [[contract]]
 id = "ACT-RECHECK-001"
 section = "2.3"
 document = "docs/core/动作闸.md"
-statement = "审批通过后、提交前重走幂等与四道闸；挂起期间权限撤销或业务条件变化时原审批作废，零外部调用"
+statement = "审批通过后、提交前重走幂等与五道闸；挂起期间权限撤销、业务条件变化或制度依据消失时原审批作废，零外部调用"
 impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["ApproveAsync", "GateAsync"]
 [[contract.evidence]]
@@ -149,13 +163,13 @@ mutation = "让 ProposeAsync 优先读参数里的 subject / client_message_id �
 id = "ACT-MULTIDOMAIN-001"
 section = "3.3"
 document = "docs/core/动作闸.md"
-statement = "同时装配多个域时，一个动作只在它被解析到的那个域内走完四道闸与执行；不属于任何域的动作键在入口拒绝，四道闸与执行体均零调用"
+statement = "同时装配多个域时，一个动作只在它被解析到的那个域内走完五道闸与执行；不属于任何域的动作键在入口拒绝，五道闸与执行体均零调用"
 impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["ResolveOnce", "GateAsync", "ExecuteAsync"]
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/MultiDomainRoutingTests.cs"
-cases = ["两个域的请求各自走各自的四道闸与执行体", "未知动作键在进入任何闸之前被拒绝_零外部调用", "挂起恢复按待办里的动作键找回原域", "两个域声明同一个动作键时装配失败_并点名两方", "工具描述汇总所有域的能力"]
+cases = ["两个域的请求各自走各自的五道闸与执行体", "未知动作键在进入任何闸之前被拒绝_零外部调用", "挂起恢复按待办里的动作键找回原域", "两个域声明同一个动作键时装配失败_并点名两方", "工具描述汇总所有域的能力"]
 strength = "双域假件：两个独立的测试域各有自己的桩与计数执行体，断言 A 的请求只增加 A 的计数、B 的请求只增加 B 的计数，且权限闸收到的动作键与各自域一致。单域下这些断言恒真（域被绑几次都是同一个），所以必须有第二个域才证得住"
 mutation = "把 GateAsync 的 `FromActionSet(set, _trace)` 改回 `FromActionSet(_resolver.Sets[0], _trace)`（即构造时固定第一个域）→ 两个域各走各的、挂起恢复两条同时红（2026-12-03 变异实测，5 条中红 2 条，其余 3 条守的是入口拒绝与装配期约束，不受该变异影响）"
 [[contract.evidence]]

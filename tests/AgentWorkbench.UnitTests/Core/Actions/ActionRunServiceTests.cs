@@ -94,7 +94,7 @@ public sealed class ActionRunServiceTests
     [InlineData("permission", ActionRejectionCodes.PermissionDenied)]
     [InlineData("rule", ActionRejectionCodes.BusinessRuleDenied)]
     [InlineData("audit", ActionRejectionCodes.AuditWriteFailed)]
-    public async Task 四道校验任一拒绝时执行体零调用(string gate, string expectedCode)
+    public async Task 五道校验任一拒绝时执行体零调用(string gate, string expectedCode)
     {
         var (service, trace, _, set) = Create(
             allowRule: gate != "rule",

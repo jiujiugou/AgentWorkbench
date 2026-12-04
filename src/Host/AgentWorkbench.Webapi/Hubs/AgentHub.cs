@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
 using System.Text;
-using System.Text.Json;
 using AgentWorkbench.Runtime.Harness;
 using AgentWorkbench.Domain;
 using AgentWorkbench.Knowledge.Abstractions.Retrieval;
 using AgentWorkbench.Knowledge.Local;
 using AgentWorkbench.Knowledge.Local.Citations;
+using AgentWorkbench.Webapi.Knowledge;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Shared;
 using AgentWorkbench.Shared.Options;
@@ -71,6 +71,7 @@ public sealed class AgentHub : Hub
     private readonly ProviderOptions _providerOptions;
     private readonly KnowledgeOptions _knowledgeOptions;
     private readonly IActionSubjectScope _subjectScope;
+    private readonly IKnowledgeEvidenceScope _knowledgeEvidence;
     private readonly ILogger<AgentHub> _logger;
 
     /// <summary>每个连接当前的生成任务，用于"停止生成"与断线取消。</summary>
@@ -82,6 +83,7 @@ public sealed class AgentHub : Hub
         IOptions<ProviderOptions> providerOptions,
         IOptions<KnowledgeOptions> knowledgeOptions,
         IActionSubjectScope subjectScope,
+        IKnowledgeEvidenceScope knowledgeEvidence,
         ILogger<AgentHub> logger)
     {
         _harness = harness;
@@ -89,6 +91,7 @@ public sealed class AgentHub : Hub
         _providerOptions = providerOptions.Value;
         _knowledgeOptions = knowledgeOptions.Value;
         _subjectScope = subjectScope;
+        _knowledgeEvidence = knowledgeEvidence;
         _logger = logger;
     }
 
@@ -153,10 +156,10 @@ public sealed class AgentHub : Hub
         ConversationRecord? conversation = null;
         HarnessRunResult? run = null;
 
-        // 本次作答真正用到的证据：工具输出那一刻的原始顺序，下标 +1 就是模型写的 [n]。
-        // 只留最后一次非空检索——多次检索的编号各从 1 起算，合并必然撞号；
-        // 模型最后看到的那批才是它写引用时手里有的编号。
-        IReadOnlyList<RetrievalHit>? evidence = null;
+        // 本次作答真正用到的证据：检索工具执行时自己交进来，Hub 不解析工具返回、
+        // 也不认识工具名字——「哪个工具是检索工具」这件事只存在于工具自己那里。
+        // 作用域随本次 run 建立与释放，并发请求之间不串。
+        using var knowledgeEvidence = _knowledgeEvidence.Begin();
 
         try
         {
@@ -199,17 +202,9 @@ public sealed class AgentHub : Hub
 
                     case HarnessStreamEventKind.ToolCompleted:
                         // 执行过程要看得见：每次工具调用完成就推一条，前端按序拼成时间线。
+                        // 证据不在这里取——检索工具执行时已把它交给作用域，Hub 不看工具返回。
                         if (evt.Tool is { } tool)
-                        {
                             await sink.ToolAsync(tool, linked.Token);
-
-                            var hits = TryReadKnowledgeHits(tool);
-                            if (hits is { Count: > 0 })
-                            {
-                                evidence = hits;
-                                await sink.SourcesAsync(hits, linked.Token);
-                            }
-                        }
 
                         break;
 
@@ -237,9 +232,17 @@ public sealed class AgentHub : Hub
                 await sink.RefusedAsync(run.Text, run.Code, linked.Token);
             }
 
+            var evidence = _knowledgeEvidence.Last;
             await SaveAnswerAsync(conversation.Id, answer, run?.RunId);
             if (!refused)
+            {
+                // 来源面板与引用报告读同一份证据，只取一次：分开各读一遍会漂，
+                // 漂的时候两边都不报错（「编号对得上、内容对不上」就是这么来的）。
+                if (evidence is { Count: > 0 })
+                    await sink.SourcesAsync(evidence, linked.Token);
+
                 await PushCitationsAsync(sink, answer.ToString(), evidence, linked.Token);
+            }
             await sink.CompletedAsync(run, linked.Token);
         }
         catch (OperationCanceledException)
@@ -276,72 +279,6 @@ public sealed class AgentHub : Hub
         return string.IsNullOrWhiteSpace(prompt)
             ? KnowledgeInstructions.Entry
             : KnowledgeInstructions.Entry + "\n\n" + prompt;
-    }
-
-    /// <summary>MCP 检索工具全名：<c>mcp__{server}__{tool}</c>，与 appsettings 的 Mcp:Servers.Name 对应。</summary>
-    private const string McpKnowledgeToolName = "mcp__rag__search_knowledge";
-
-    /// <summary>MCP 工具结果的解析约定。camelCase + 大小写不敏感，与 Python server 的输出对齐。</summary>
-    private static readonly JsonSerializerOptions McpHitOptions = new(JsonSerializerDefaults.Web);
-
-    /// <summary>
-    /// 把 MCP 检索工具的结果解析成命中列表；不是该工具、无命中或解析失败时返回 <c>null</c>。
-    /// </summary>
-    /// <remarks>
-    /// 同一份结果有两个消费者：界面来源面板（<see cref="ToSource"/>）与引用校验
-    /// （<c>CitationVerifier</c> 按同一顺序还原 <c>[n]</c>）。两处必须读同一份，
-    /// 否则「编号对得上但内容对不上」这种最隐蔽的错会发生。
-    /// <para>
-    /// 兼容两种包装：MCP 工具结果可能是直接的对象，也可能是
-    /// <c>{"content":[{"type":"text","text":"&lt;JSON&gt;"}]}</c>（SDK 版本差异）。
-    /// 两种都取得到 <c>hits</c>；取不到就只记日志，不中断对话。
-    /// </para>
-    /// </remarks>
-    private IReadOnlyList<RetrievalHit>? TryReadKnowledgeHits(ToolCallTrace? trace)
-    {
-        if (trace is null
-            || !string.Equals(trace.Name, McpKnowledgeToolName, StringComparison.Ordinal)
-            || string.IsNullOrWhiteSpace(trace.Result))
-            return null;
-
-        try
-        {
-            using var document = JsonDocument.Parse(trace.Result);
-            var root = document.RootElement;
-
-            if (root.ValueKind == JsonValueKind.Object
-                && root.TryGetProperty("content", out var content)
-                && content.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var part in content.EnumerateArray())
-                {
-                    if (part.ValueKind == JsonValueKind.Object
-                        && part.TryGetProperty("text", out var text)
-                        && text.ValueKind == JsonValueKind.String)
-                    {
-                        using var inner = JsonDocument.Parse(text.GetString()!);
-                        var hits = ReadHits(inner.RootElement);
-                        if (hits is { Count: > 0 }) return hits;
-                    }
-                }
-                return null;
-            }
-
-            return ReadHits(root);
-        }
-        catch (JsonException ex)
-        {
-            _logger.LogWarning(ex, "解析 MCP 检索结果失败，本次不推送来源");
-            return null;
-        }
-    }
-
-    private static List<RetrievalHit>? ReadHits(JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("hits", out var hitsElement))
-            return null;
-        var hits = hitsElement.Deserialize<List<RetrievalHit>>(McpHitOptions);
-        return hits is null or [] ? null : hits;
     }
 
     /// <summary>

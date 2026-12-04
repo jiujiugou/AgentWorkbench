@@ -26,7 +26,9 @@ public sealed class StoragePaths
         ConnectionString = new SqliteConnectionStringBuilder
         {
             DataSource = DbPath,
-            Cache = SqliteCacheMode.Shared,
+            // 不要开 Cache=Shared。库跑在 WAL 下，而 shared-cache 与 WAL 是已知的冲突组合：
+            // 一个连接建的 DDL（尤其是 sqlite-vec 的虚表与载荷表）在另一个连接里可能不可见，
+            // 表现是「建表调用没报错、随后写入报 no such table」。
             // foreign_keys 是连接级开关且默认关闭。SqliteDbConnectionFactory 每次建连都执行
             // PRAGMA foreign_keys=ON，但 EF 自己建连时不走那条路径 → 级联删除会静默失效
             // （删 documents 不再连带 chunks / document_pages）。写进连接串，两条路径都生效。

@@ -19,6 +19,7 @@ public sealed class EmbeddingProviderRegistry : IEmbeddingProvider
         IHttpClientFactory httpClientFactory,
         ILogger<OllamaEmbeddingProvider> ollamaLogger,
         ILogger<OpenAiEmbeddingProvider> openAiLogger,
+        ILogger<OnnxEmbeddingProvider> onnxLogger,
         ILogger<ResilientEmbeddingProvider> resilientLogger)
     {
         var embedding = options.Value.Embedding;
@@ -26,6 +27,7 @@ public sealed class EmbeddingProviderRegistry : IEmbeddingProvider
         {
             "ollama" => (IEmbeddingProvider)new OllamaEmbeddingProvider(options, ollamaLogger),
             "openai" => new OpenAiEmbeddingProvider(options, httpClientFactory, openAiLogger),
+            "onnx" => new OnnxEmbeddingProvider(options, onnxLogger),
             _ => new NullEmbeddingProvider(embedding.Dimensions)
         };
 

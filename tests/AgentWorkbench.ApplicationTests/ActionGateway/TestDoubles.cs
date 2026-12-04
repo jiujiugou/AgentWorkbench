@@ -64,6 +64,27 @@ public sealed class StubApprovalGate : IApprovalGate
     }
 }
 
+/// <summary>制度闸替身：测试按用例改 <see cref="Outcome"/>，CallCount 证伪「闸没被调到」。</summary>
+public sealed class StubPolicyGate : IPolicyBasisGate
+{
+    public string Outcome { get; set; } = PolicyOutcomes.Answered;
+    public string Reason { get; set; } = "stub verdict";
+    public int CallCount { get; private set; }
+    public PolicyBasisQuery? LastQuery { get; private set; }
+
+    public ValueTask<PolicyDecision> EvaluateAsync(PolicyBasisQuery query, CancellationToken ct)
+    {
+        CallCount++;
+        LastQuery = query;
+        // answered / weak 带引用（审批人要看闸为什么犹豫）；no_basis / unavailable 不带
+        // ——把「有点像」的条文报上去会误导人，这条形状差异由网关的审计与测试共用。
+        var citations = Outcome is PolicyOutcomes.Answered or PolicyOutcomes.Weak
+            ? new List<EvidenceRef> { new("c-1", "采购管理办法.txt", 3, 2) }
+            : null;
+        return ValueTask.FromResult(new PolicyDecision(Outcome, Reason, citations));
+    }
+}
+
 public sealed class StubSpecRegistry : IActionSpecRegistry
 {
     public ActionSpec? Spec { get; set; }
@@ -168,9 +189,15 @@ public static class TestRequests
 public static class TestHarness
 {
     public static (ActionRunService Service, InMemoryTraceStore Trace, InMemoryActionRunStore Store) Create(IActionSet set)
+        => Create(set, policyGate: null);
+
+    /// <summary>带制度闸的装配：走解析器构造（与生产工厂同形），判据只有一份。</summary>
+    public static (ActionRunService Service, InMemoryTraceStore Trace, InMemoryActionRunStore Store) Create(
+        IActionSet set, IPolicyBasisGate? policyGate)
     {
         var trace = new InMemoryTraceStore();
         var store = new InMemoryActionRunStore();
-        return (new ActionRunService(set, trace, store, trace), trace, store);
+        return (new ActionRunService(
+            new SingleActionSetResolver(set), trace, store, trace, policyGate), trace, store);
     }
 }

@@ -14,6 +14,7 @@ using AgentWorkbench.Tools.Mcp;
 using AgentWorkbench.Webapi.Actions;
 using AgentWorkbench.Webapi.Auth;
 using AgentWorkbench.Webapi.Hubs;
+using AgentWorkbench.Webapi.Knowledge;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -43,6 +44,8 @@ builder.Services.AddNitroBuiltinTools();
 // 外部工具来源：MCP server。默认关闭（Mcp:Enabled=false 时启动期不连任何 server）。
 builder.Services.AddNitroMcp(builder.Configuration);
 builder.Services.AddNitroKnowledge(builder.Configuration);
+// 检索工具与证据作用域：走 function call 的普通工具，不经 MCP。
+builder.Services.AddNitroKnowledgeHost();
 builder.Services.AddNitroDocuments(builder.Configuration);
 builder.Services.AddNitroMemory(builder.Configuration);
 builder.Services.AddNitroMemoryPersistence(builder.Configuration);

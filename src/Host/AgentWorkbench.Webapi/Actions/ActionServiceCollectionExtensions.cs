@@ -105,11 +105,14 @@ public static class ActionServiceCollectionExtensions
         // 显式走解析器构造：ActionRunService 有一个「单个域」的兼容构造，
         // 而 IActionSet 与 IActionSetResolver 都已注册，容器无法在两者间选择（会报构造歧义）。
         // 这里点名用解析器，等于把「生产路径必须经域解析」写成装配事实，而不是靠默认行为。
+        // 制度闸（注入口 4）用 GetService：知识库模块没装配时为 null，
+        // 声明了依据的动作会被 policy_unavailable 拒绝——没资格判不是放行。
         services.AddSingleton<ActionRunService>(sp => new ActionRunService(
             sp.GetRequiredService<IActionSetResolver>(),
             sp.GetRequiredService<ITraceSink>(),
             sp.GetRequiredService<IActionRunStore>(),
-            sp.GetService<IAuditQuery>()));
+            sp.GetService<IAuditQuery>(),
+            sp.GetService<IPolicyBasisGate>()));
         services.AddSingleton<IActionRunSubmitter>(sp => sp.GetRequiredService<ActionRunService>());
         services.AddSingleton<IActionRunAdmin>(sp => sp.GetRequiredService<ActionRunService>());
 

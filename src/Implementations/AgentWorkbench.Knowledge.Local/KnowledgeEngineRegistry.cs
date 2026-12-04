@@ -1,5 +1,6 @@
 using AgentWorkbench.Domain;
 using AgentWorkbench.Knowledge.Abstractions;
+using AgentWorkbench.Knowledge.Abstractions.Retrieval;
 using AgentWorkbench.Shared.Options;
 using Microsoft.Extensions.Options;
 
@@ -41,4 +42,9 @@ public sealed class UnavailableKnowledgeEngine : IKnowledgeEngine
 
     public Task<RemoveResult> RemoveDocumentAsync(string documentId, CancellationToken cancellationToken)
         => throw new NotImplementedException($"知识引擎 '{Provider}' 尚未接入（仅 local 已实现）。");
+
+    /// <summary>返回空而不是抛：未接入的引擎没有召回能力，上层据此判「没有依据」。</summary>
+    public Task<IReadOnlyList<RetrievalHit>> RetrieveAsync(
+        string query, int? topK, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<RetrievalHit>>([]);
 }

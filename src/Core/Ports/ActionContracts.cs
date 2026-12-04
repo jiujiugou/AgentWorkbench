@@ -46,6 +46,13 @@ public sealed record ActionSpec(
     /// 这是「第 3 步 → 第 4 步」能被打通的关键：没有它，模型不知道该传什么。
     /// </summary>
     public required string InputSchemaJson { get; init; }
+
+    /// <summary>
+    /// 制度依据声明（注入口 4 的数据半边）。域自己写：这个动作依据什么制度、闸该检索什么。
+    /// <c>null</c> = 该动作不需要制度依据，制度闸跳过并在审计记「无需制度依据」——
+    /// 语料没铺够的域别声明，声明了却判不出会被拒绝，而不是放行。
+    /// </summary>
+    public PolicyBasis? PolicyBasis { get; init; }
 }
 
 /// <summary>风险等级取值。<b>只用于展示/排序，不是决策枚举</b>，见 <see cref="ActionSpec.RiskLevel"/>。</summary>

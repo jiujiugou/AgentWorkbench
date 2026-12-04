@@ -65,12 +65,12 @@ path = "tests/AgentWorkbench.UnitTests/Core/Tools/Mcp/ToolFailureClassifierTests
 
 # ── 配置口径：读 appsettings 对账，不在文档里抄一份
 [[documents.fact]]
-claim = "启动实际白名单 8 项：代码默认 6 项 + propose_action + run_action_flow"
+claim = "启动实际白名单 8 项：代码默认 6 项 + propose_action + run_action_flow + search_knowledge（进程内检索工具）"
 check = "json"
 path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
 json_path = "Harness:Tools:Whitelist"
 expect_count = 8
-expect_contains = ["propose_action", "run_action_flow", "mcp__rag__*", "calculator"]
+expect_contains = ["propose_action", "run_action_flow", "search_knowledge", "calculator"]
 
 [[documents.fact]]
 claim = "审批默认 Auto"
@@ -86,12 +86,6 @@ path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
 json_path = "Harness:Approval:Overrides"
 expect_count = 0
 
-[[documents.fact]]
-claim = "rag server 只放行 search_knowledge"
-check = "json"
-path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
-json_path = "Mcp:Servers:rag:AllowTools"
-expect = ["search_knowledge"]
 
 [[documents.fact]]
 claim = "erpnext server 显式不暴露给模型"
@@ -107,13 +101,6 @@ path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
 json_path = "Mcp:Servers:erpnext:AllowTools"
 expect_count = 3
 expect_contains = ["frappe_get_doc", "frappe_create_doc", "frappe_update_doc"]
-
-[[documents.fact]]
-claim = "rag 的 TrustedReadOnly 点名 search_knowledge"
-check = "json"
-path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
-json_path = "Mcp:Servers:rag:TrustedReadOnly"
-expect = ["search_knowledge"]
 
 # ── 依赖版本：读 csproj 对账
 [[documents.fact]]

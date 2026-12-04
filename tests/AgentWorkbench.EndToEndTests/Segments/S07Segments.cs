@@ -31,18 +31,18 @@ namespace AgentWorkbench.EndToEndTests.Segments;
 /// </summary>
 public static class S07Segments
 {
-    /// <summary>免审批动作走完之后的流水形状：四道闸之后直接执行。</summary>
+    /// <summary>免审批动作走完之后的流水形状：五道闸之后直接执行（本链未声明制度依据，第五道记 skip）。</summary>
     private static readonly string[] AutoApprovedStages =
-        ["schema", "permission", "business_rule", "audit", "execute"];
+        ["schema", "permission", "business_rule", "policy", "audit", "execute"];
 
-    /// <summary>对应的结论：前三道放行、第四道已记录、最后执行成功。</summary>
+    /// <summary>对应的结论：前三道放行、制度闸跳过、审计已记录、最后执行成功。</summary>
     private static readonly string[] AutoApprovedOutcomes =
-        ["allow", "allow", "allow", "written", "succeeded"];
+        ["allow", "allow", "allow", "skip", "written", "succeeded"];
 
     /// <summary>
     /// 【甲支】覆盖 A1、A2、A3 步。
     ///
-    /// A1 · 判要不要审批：不用，所以流水里四道闸之后直接就是执行，中间没有审批记录。
+    /// A1 · 判要不要审批：不用，所以流水里五道闸之后直接就是执行，中间没有审批记录。
     /// A2 · 不建待批单：待批列表查不到这一单，每条记录的审批人列都是空。
     /// A3 · 原样交给执行：执行那一条的动作名和参数，就是提交时那一份。
     ///
@@ -97,10 +97,10 @@ public static class S07Segments
     {
         var rows = fixture.QueryTraceRows(chain.RequestId);
 
-        // B1 · 需审批的动作，四道闸之后挂起：四道记录齐，没有执行记录。
+        // B1 · 需审批的动作，五道闸之后挂起：五道记录齐，没有执行记录。
         Assert.True(chain.RequiresApproval, "链乙用的动作声明为需审批");
-        Assert.Equal(["schema", "permission", "business_rule", "audit"],
-            rows.Take(4).Select(r => r.Stage));
+        Assert.Equal(["schema", "permission", "business_rule", "policy", "audit"],
+            rows.Take(5).Select(r => r.Stage));
         var pendingTrace = Assert.Single(rows, r => r.Stage == "approval" && r.Outcome == "pending");
         Assert.Null(pendingTrace.Approver);
         Assert.DoesNotContain(rows, r => r.Stage == "execute");

@@ -2,7 +2,7 @@
 # 字段含义见 docs/TOML模板.md。
 
 [[documents]]
-path = "docs/运行期流程.md"
+path = "docs/验收文档/运行期流程.md"
 watch = [
   "src/Host/**",
   "src/Core/Runtime/AgentWorkbench.Runtime.Model/**",

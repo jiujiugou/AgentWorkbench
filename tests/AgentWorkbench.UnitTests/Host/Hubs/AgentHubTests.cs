@@ -13,6 +13,7 @@ using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Webapi.Actions;
 using AgentWorkbench.Webapi.Auth;
 using AgentWorkbench.Webapi.Hubs;
+using AgentWorkbench.Webapi.Knowledge;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -166,6 +167,7 @@ public sealed class AgentHubTests
             Options.Create(new ProviderOptions()),
             Options.Create(new KnowledgeOptions()),
             scope,
+            new KnowledgeEvidenceScope(),
             NullLogger<AgentHub>.Instance)
         {
             Context = new FakeHubContext(connectionId, authenticated ? User() : null),

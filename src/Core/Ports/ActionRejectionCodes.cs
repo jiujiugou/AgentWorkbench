@@ -17,6 +17,13 @@ public static class ActionRejectionCodes
     public const string SchemaInvalid = "schema_invalid";
     public const string PermissionDenied = "permission_denied";
     public const string BusinessRuleDenied = "business_rule_denied";
+
+    /// <summary>制度闸：库里没有支撑这个动作的制度依据。拒绝的是「自动执行」，人工渠道不受影响。</summary>
+    public const string PolicyNoBasis = "policy_no_basis";
+
+    /// <summary>制度闸：声明了依据但判定基础设施不可用（闸未接线 / 阈值未配 / 检索故障）。
+    /// 与 PolicyNoBasis 分开：前者是「这套部署没资格判」，后者是「制度里查无此据」。</summary>
+    public const string PolicyUnavailable = "policy_unavailable";
     public const string AuditWriteFailed = "audit_write_failed";
     public const string ExecutorMissing = "executor_missing";
     public const string ApprovalRequired = "approval_required";

@@ -17,6 +17,7 @@ public sealed class DocumentParseWorker : BackgroundService
     private readonly ITextCleaner _cleaner;
     private readonly IChunker _chunker;
     private readonly IKnowledgeEngine _knowledge;
+    private readonly StoragePaths _paths;
     private readonly StorageOptions _options;
     private readonly ILogger<DocumentParseWorker> _logger;
 
@@ -28,6 +29,7 @@ public sealed class DocumentParseWorker : BackgroundService
         ITextCleaner cleaner,
         IChunker chunker,
         IKnowledgeEngine knowledge,
+        StoragePaths paths,
         IOptions<StorageOptions> options,
         ILogger<DocumentParseWorker> logger)
     {
@@ -38,6 +40,7 @@ public sealed class DocumentParseWorker : BackgroundService
         _cleaner = cleaner;
         _chunker = chunker;
         _knowledge = knowledge;
+        _paths = paths;
         _options = options.Value;
         _logger = logger;
     }
@@ -65,6 +68,34 @@ public sealed class DocumentParseWorker : BackgroundService
         _logger.LogInformation("DocumentParseWorker stopped.");
     }
 
+    /// <summary>
+    /// 定位原文件：优先用入库时记下的路径，失效则按 sha256 + 原扩展名在当前 uploads 目录重找。
+    /// </summary>
+    /// <remarks>
+    /// <c>stored_path</c> 是绝对路径快照，换机器、换目录、迁移一次就全失效（本库实测 62 篇全部失效），
+    /// 而 uploads 里的文件名是内容哈希，天生可重建。所以以 sha256 为准，路径只是快取。
+    /// </remarks>
+    private string ResolveSourcePath(DocumentRecord document)
+    {
+        if (!string.IsNullOrEmpty(document.StoredPath) && File.Exists(document.StoredPath))
+            return document.StoredPath;
+
+        var extension = Path.GetExtension(document.FileName);
+        if (string.IsNullOrEmpty(extension))
+            extension = ".txt";
+
+        var candidate = Path.Combine(_paths.UploadsDir, document.Sha256 + extension.ToLowerInvariant());
+        if (File.Exists(candidate))
+        {
+            _logger.LogInformation(
+                "文档 {DocumentId} 的原路径已失效，按 sha256 重定位到 {Path}",
+                document.Id, candidate);
+            return candidate;
+        }
+
+        return document.StoredPath;
+    }
+
     private async Task ProcessAsync(string documentId, CancellationToken cancellationToken)
     {
         var document = await _repository.GetAsync(documentId);
@@ -75,18 +106,20 @@ public sealed class DocumentParseWorker : BackgroundService
 
         try
         {
+            var sourcePath = ResolveSourcePath(document);
+
             // 抽取分流：纯文本（txt/md/json）直接读，PDF 走文本层抽取；后续清洗/分块/索引共用
             IReadOnlyList<ExtractedPage> extracted;
             if (_textExtractor.Supports(document.FileName))
             {
-                extracted = await _textExtractor.ExtractAsync(document.StoredPath, document.FileName, cancellationToken);
+                extracted = await _textExtractor.ExtractAsync(sourcePath, document.FileName, cancellationToken);
             }
             else
             {
-                if (!File.Exists(document.StoredPath))
-                    throw new FileNotFoundException("上传文件不存在", document.StoredPath);
+                if (!File.Exists(sourcePath))
+                    throw new FileNotFoundException("上传文件不存在", sourcePath);
 
-                extracted = await Task.Run(() => _extractor.Extract(document.StoredPath), cancellationToken);
+                extracted = await Task.Run(() => _extractor.Extract(sourcePath), cancellationToken);
             }
 
             if (extracted.Count > _options.MaxPages)

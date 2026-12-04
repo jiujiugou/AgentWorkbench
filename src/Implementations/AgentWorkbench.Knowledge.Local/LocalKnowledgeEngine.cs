@@ -1,43 +1,48 @@
 using AgentWorkbench.Domain;
 using AgentWorkbench.Knowledge.Abstractions;
 using AgentWorkbench.Knowledge.Abstractions.Embedding;
+using AgentWorkbench.Knowledge.Abstractions.Retrieval;
 using AgentWorkbench.Knowledge.Local.Indexing;
+using AgentWorkbench.Knowledge.Local.Retrieval;
 using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Persistence;
 using Microsoft.Extensions.Options;
 
 namespace AgentWorkbench.Knowledge.Local;
 
-/// <summary>本地知识引擎：只负责索引的写入与清理，检索执行已移到 Python MCP server。</summary>
+/// <summary>本地知识引擎：索引写入、清理与两路召回；判定不在这里。</summary>
 /// <remarks>
-/// 为什么写入还留在 C#：文档上传、解析、切片、写 FTS/向量都由 <c>Documents</c> 模块完成，
-/// Python MCP server 只是以只读方式查询同一个库。把写入也搬走需要 Python 侧接管整个
-/// ingest 管道，那是另一次迁移；本次只把「检索」这一层移出去。
+/// 写入与检索都在本进程：文档上传 → 解析 → 切片 → 写 FTS/向量，检索走 <see cref="HybridRetriever"/>。
+/// 判定（<c>SufficiencyGate</c> / <c>CitationVerifier</c>）由 Host 直接调用，
+/// 不经 DI——判定是判据，不是可替换的服务。
 /// </remarks>
 public sealed class LocalKnowledgeEngine : IKnowledgeEngine
 {
     private readonly IDocumentRepository _repository;
     private readonly ChunkIndexer _indexer;
+    private readonly HybridRetriever _retriever;
     private readonly IEmbeddingProvider _embedding;
     private readonly KnowledgeOptions _options;
 
     public LocalKnowledgeEngine(
         IDocumentRepository repository,
         ChunkIndexer indexer,
+        HybridRetriever retriever,
         IEmbeddingProvider embedding,
         IOptions<KnowledgeOptions> options)
     {
         _repository = repository;
         _indexer = indexer;
+        _retriever = retriever;
         _embedding = embedding;
         _options = options.Value;
     }
 
     public string Provider => "local";
 
-    /// <summary>检索不在本进程执行；问答统一走 MCP 的 <c>mcp__rag__search_knowledge</c> 工具。</summary>
+    /// <summary>召回在本进程执行；问答仍由上层（模型 + 工具）完成。</summary>
     public KnowledgeCapabilities Capabilities =>
-        new(Retrieve: false, Ask: false, Upload: false, Rerank: _options.Rerank.Enabled);
+        new(Retrieve: true, Ask: false, Upload: false, Rerank: _options.Rerank.Enabled);
 
     public async Task<KnowledgeStatus> GetStatusAsync(CancellationToken cancellationToken)
     {
@@ -58,4 +63,8 @@ public sealed class LocalKnowledgeEngine : IKnowledgeEngine
 
     public Task<RemoveResult> RemoveDocumentAsync(string documentId, CancellationToken cancellationToken)
         => _indexer.RemoveDocumentAsync(documentId, cancellationToken);
+
+    public Task<IReadOnlyList<RetrievalHit>> RetrieveAsync(
+        string query, int? topK, CancellationToken cancellationToken)
+        => _retriever.RetrieveAsync(query, topK, cancellationToken);
 }

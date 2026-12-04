@@ -10,13 +10,13 @@ public sealed class ToolPolicyOptions
 
     /// <summary>
     /// 工具白名单（不在其中不注册、不可调用）。
-    /// 检索走 MCP：<c>search_knowledge</c> 这个内置工具已删除，由 <c>mcp__rag__*</c> 承担。
+    /// 检索是进程内普通工具 <c>search_knowledge</c>，与 calculator 同一条注册路径。
     /// </summary>
     public List<string> Whitelist { get; set; } =
     [
         "get_current_time",
         "calculator",
-        "mcp__rag__*",
+        "search_knowledge",
         "list_documents",
         "remember",
         "recall"

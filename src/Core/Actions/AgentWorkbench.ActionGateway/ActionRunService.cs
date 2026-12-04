@@ -13,12 +13,12 @@ using AgentWorkbench.Ports;
 /// - <see cref="SubmitDeferredAsync"/> + <see cref="ApproveAsync"/> / <see cref="RejectAsync"/>：
 ///   两阶段挂起，供宿主「待办 + 同意/拒绝」最小闭环使用。挂起期间零外部调用。
 ///
-/// 共同顺序铁律：解析域 → 四道校验 → 审批 → 幂等领取 → 执行 → 超时只查证 → 收口。
+/// 共同顺序铁律：解析域 → 五道校验 → 审批 → 幂等领取 → 执行 → 超时只查证 → 收口。
 ///
 /// <para>
 /// 域只解析一次（<see cref="ResolveOnce"/>）：一个动作进来，按 <see cref="ActionRequest.ActionKey"/>
-/// 定下归属域，之后四道闸、审批门、执行体、查证规格全部取自<b>同一个实例</b>。
-/// 这条约束是结构性的，不是习惯：四道闸必须针对同一套规则判定，
+/// 定下归属域，之后五道闸、审批门、执行体、查证规格全部取自<b>同一个实例</b>。
+/// 这条约束是结构性的，不是习惯：闸必须针对同一套规则判定，
 /// 执行与查证必须落在同一家系统上——分开取值就会出现「写 A 家、查 B 家」。
 /// </para>
 /// </summary>
@@ -28,30 +28,35 @@ public sealed class ActionRunService : IActionRunAdmin
     private readonly ITraceSink _trace;
     private readonly IActionRunStore _store;
     private readonly IAuditQuery? _audit;
+    private readonly IPolicyBasisGate? _policyGate;
 
     public ActionRunService(
         IActionSetResolver resolver,
         ITraceSink trace,
         IActionRunStore store,
-        IAuditQuery? audit = null)
+        IAuditQuery? audit = null,
+        IPolicyBasisGate? policyGate = null)
     {
         _resolver = resolver;
         _trace = trace;
         _store = store;
         _audit = audit;
+        _policyGate = policyGate;
     }
 
     /// <summary>
     /// 单域部署的便捷构造：等价于只装配一个域的解析器。
     /// 保留它是为了让「一个进程只接一套体系」这种真实形态不必写解析器样板，
     /// 而不是为了让调用方绕过域解析——多域一律用上面的构造。
+    /// <b>不带制度闸</b>：声明了 PolicyBasis 的动作在单域便捷构造下会被拒绝（闸未接线）。
+    /// 需要制度闸的调用方（测试、宿主工厂）一律走上面的解析器构造。
     /// </summary>
     public ActionRunService(
         IActionSet actionSet,
         ITraceSink trace,
         IActionRunStore store,
         IAuditQuery? audit = null)
-        : this(new SingleActionSetResolver(actionSet), trace, store, audit)
+        : this(new SingleActionSetResolver(actionSet), trace, store, audit, null)
     {
     }
 
@@ -66,20 +71,24 @@ public sealed class ActionRunService : IActionRunAdmin
             return rejected;
 
         var blocked = await GateAsync(set!, request, ct);
-        if (blocked is not null)
-            return blocked;
+        if (blocked.Blocked is not null)
+            return blocked.Blocked;
 
         var spec = await set!.Specs.FindAsync(request.ActionKey, ct);
         if (spec is null)
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.SpecNotFound);
 
+        // 制度闸判 weak 时升级人工，即使该动作原本免审批：
+        // 判定说「像但分不出」，这种事不该由代码替人决定。
         string? approver = null;
-        if (spec.RequiresApproval)
+        if (spec.RequiresApproval || blocked.PolicyEscalated)
         {
             await _store.SuspendAsync(
                 request.RequestId,
                 ActionRunStates.PendingApproval,
-                "gate=validated;stage=awaiting-approval",
+                blocked.PolicyEscalated
+                    ? "gate=validated;stage=policy-escalation"
+                    : "gate=validated;stage=awaiting-approval",
                 ct);
             var decision = await set.Approvals.RequestAsync(request, ct);
             if (!decision.Approved)
@@ -97,8 +106,8 @@ public sealed class ActionRunService : IActionRunAdmin
     }
 
     /// <summary>
-    /// 两阶段提交：先做四道校验，RequiresApproval 动作挂起等人工，返回 Pending；
-    /// 其余动作直接执行并返回终态。挂起后必须由 Approve / Reject 收口。
+    /// 两阶段提交：先做五道校验，RequiresApproval 或制度闸升级（weak）的动作挂起等人工，
+    /// 返回 Pending；其余动作直接执行并返回终态。挂起后必须由 Approve / Reject 收口。
     /// 审批与副作用解耦：草稿可以「有副作用但免审批」，见 ActionSpec.RequiresApproval。
     /// </summary>
     public async ValueTask<ActionResult> SubmitDeferredAsync(ActionRequest request, CancellationToken ct)
@@ -108,14 +117,14 @@ public sealed class ActionRunService : IActionRunAdmin
             return rejected;
 
         var blocked = await GateAsync(set!, request, ct);
-        if (blocked is not null)
-            return blocked;
+        if (blocked.Blocked is not null)
+            return blocked.Blocked;
 
         var spec = await set!.Specs.FindAsync(request.ActionKey, ct);
         if (spec is null)
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.SpecNotFound);
 
-        if (!spec.RequiresApproval)
+        if (!spec.RequiresApproval && !blocked.PolicyEscalated)
             return await ExecuteAsync(set, spec, request, null, ct);
 
         await _store.SuspendAsync(
@@ -123,7 +132,9 @@ public sealed class ActionRunService : IActionRunAdmin
             ActionRunStates.PendingApproval,
             PendingRequestCodec.Encode(request),
             ct);
-        await WriteAsync(request, "approval", "pending", "waiting for human approval", null, null, ct);
+        await WriteAsync(request, "approval", "pending",
+            blocked.PolicyEscalated ? "policy weak; waiting for human approval" : "waiting for human approval",
+            null, null, ct);
 
         return new ActionResult(
             request.RequestId,
@@ -140,10 +151,12 @@ public sealed class ActionRunService : IActionRunAdmin
     /// 域从待办快照里反查：<see cref="PendingRequestCodec"/> 存了 ActionKey，
     /// 所以跨进程重启、跨配置变更都能认出「这单属于谁」，不需要另存域标识。
     ///
-    /// 批后复查（正本 §3.5 第 4 条）：审批通过后、真正提交前，必须重新检查幂等与四道闸。
+    /// 批后复查（正本 §3.5 第 4 条）：审批通过后、真正提交前，必须重新检查幂等与五道闸。
     /// 挂起期间权限可能撤销、业务条件可能变化、spec 可能下线——原审批不能沿用。
     /// 复查不过就落终态、出队列、执行体零调用、零外部调用。
     /// 与 <see cref="SubmitDeferredAsync"/> 共用同一个 <see cref="GateAsync"/>，判据只有一份。
+    /// 制度闸判 weak 时人已在场：这一单的升级归宿就是他此刻的决定，不再二次升级；
+    /// no_basis / unavailable 照常拒绝——挂起期间制度改版，原审批不能沿用。
     /// </summary>
     public async ValueTask<ActionResult?> ApproveAsync(string requestId, string approver, CancellationToken ct)
     {
@@ -164,13 +177,13 @@ public sealed class ActionRunService : IActionRunAdmin
 
         // 复查在 Resume 之前，与首次提交共用同一份 GateAsync。复查不过走拒绝收口：
         // 先落终态再出队列（与 RejectAsync 同序），宁可留幽灵待办也不让结果没落就清队。
-        var blocked = await GateAsync(set!, request, ct);
-        if (blocked is not null)
+        var blocked = await GateAsync(set!, request, ct, weakAllowedByHuman: true);
+        if (blocked.Blocked is not null)
         {
-            await WriteAsync(request, "approval", "deny", blocked.Code, approver, null, ct);
-            await _store.SaveResultAsync(blocked, ct);
+            await WriteAsync(request, "approval", "deny", blocked.Blocked.Code, approver, null, ct);
+            await _store.SaveResultAsync(blocked.Blocked, ct);
             await _store.ResumeAsync(requestId, ct);
-            return blocked;
+            return blocked.Blocked;
         }
 
         var spec = await set!.Specs.FindAsync(request.ActionKey, ct);
@@ -232,18 +245,26 @@ public sealed class ActionRunService : IActionRunAdmin
             : (set, null);
     }
 
-    /// <summary>幂等回放 + 四道校验。返回 null 表示可以继续；否则就是终态。</summary>
-    private async ValueTask<ActionResult?> GateAsync(IActionSet set, ActionRequest request, CancellationToken ct)
+    /// <summary>
+    /// 幂等回放 + 五道校验。返回 <paramref name="weakAllowedByHuman"/> 时制度闸的 weak 由在场人定夺
+    /// （仅审批复查入口传 true）；返回值第一项非 null 即终态，第二项是制度闸是否要求升级人工。
+    /// </summary>
+    private async ValueTask<(ActionResult? Blocked, bool PolicyEscalated)> GateAsync(
+        IActionSet set,
+        ActionRequest request,
+        CancellationToken ct,
+        bool weakAllowedByHuman = false)
     {
         var prior = await _store.LoadResultAsync(request.RequestId, ct);
         if (prior is not null)
-            return prior with { Code = ActionSuccessCodes.ReplayedFromIdempotency };
+            return (prior with { Code = ActionSuccessCodes.ReplayedFromIdempotency }, false);
 
-        // 每次请求按当次解析到的域建闸，不做缓存：FromActionSet 只捕获五个引用，
+        // 每次请求按当次解析到的域建闸，不做缓存：FromActionSet 只捕获六个引用，
         // 构造成本可忽略；而缓存会引入「域换了、缓存没换」这类只在重启后才显形的错。
-        var gateway = FailClosedActionGateway.FromActionSet(set, _trace);
-        var gate = await gateway.SubmitAsync(request, ct);
-        return gate.Status == ActionStatuses.Validated ? null : gate;
+        var gateway = FailClosedActionGateway.FromActionSet(set, _trace, _policyGate);
+        var (result, escalated) = await gateway.SubmitWithPolicyAsync(request, ct, weakAllowedByHuman);
+        return (result.Status == ActionStatuses.Validated ? null : result,
+            result.Status == ActionStatuses.Validated && escalated);
     }
 
     private async ValueTask<ActionResult> ExecuteAsync(

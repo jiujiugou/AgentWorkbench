@@ -62,7 +62,7 @@ public sealed class MultiDomainRoutingTests
     /// 第二个域那条请求会在第一个域的清单里查不到，状态变成 Rejected。
     /// </summary>
     [Fact]
-    public async Task 两个域的请求各自走各自的四道闸与执行体()
+    public async Task 两个域的请求各自走各自的五道闸与执行体()
     {
         var a = new TestDomain("A", "a.submit", "a.query");
         var b = new TestDomain("B", "b.submit", "b.query");

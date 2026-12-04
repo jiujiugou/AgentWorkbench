@@ -53,10 +53,11 @@ public sealed class FailClosedActionGatewayTests
         Assert.Contains("fail-closed", ruleEvent.Result);
     }
 
-    /// <summary>四道全过：四条轨迹按序落痕，最后一格自己也要写成功，否则整单不算通过。</summary>
-    // 负控：把 Audit 那道的结果串改成 "" → 本条红（第四条轨迹结论为空）。
+    /// <summary>五道全过：五条轨迹按序落痕，最后一格自己也要写成功，否则整单不算通过。
+    /// 本用例的规格未声明制度依据，制度闸留 skip 轨迹——审计必须能区分「查过」与「不需要」。</summary>
+    // 负控：把 Audit 那道的结果串改成 "" → 本条红（第五条轨迹结论为空）。
     [Fact]
-    public async Task 四道全过时四条轨迹按序齐全且结论非空()
+    public async Task 五道全过时五条轨迹按序齐全且结论非空()
     {
         var trace = new InMemoryTraceStore();
         var gateway = Build(trace, Spec());
@@ -65,9 +66,9 @@ public sealed class FailClosedActionGatewayTests
 
         Assert.Equal(ActionStatuses.Validated, result.Status);
         Assert.Equal(
-            [AuditStages.Schema, AuditStages.Permission, AuditStages.BusinessRule, AuditStages.Audit],
+            [AuditStages.Schema, AuditStages.Permission, AuditStages.BusinessRule, AuditStages.Policy, AuditStages.Audit],
             trace.Events.Select(e => e.Stage).ToArray());
-        Assert.Equal(["allow", "allow", "allow", "written"], trace.Events.Select(e => e.Outcome).ToArray());
+        Assert.Equal(["allow", "allow", "allow", "skip", "written"], trace.Events.Select(e => e.Outcome).ToArray());
         Assert.All(trace.Events, e => Assert.False(string.IsNullOrWhiteSpace(e.Result)));
     }
 

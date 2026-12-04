@@ -1,13 +1,13 @@
 using AgentWorkbench.Knowledge.Abstractions.Embedding;
+using AgentWorkbench.Knowledge.Abstractions.Retrieval;
 using AgentWorkbench.Shared;
 
 namespace AgentWorkbench.Knowledge.Abstractions;
 
 /// <summary>知识引擎能力位，前端据此决定按钮是否可用。</summary>
 /// <remarks>
-/// <c>Retrieve</c> 恒为 false：检索执行已移到 Python MCP server（<c>mcp__rag__search_knowledge</c>），
-/// C# 侧只负责把文档写进索引、以及拿到结果后做引用判定。这一位是 API 形状，
-/// 不是「系统能不能检索」的总闸——别把它当功能开关读。
+/// <c>Retrieve</c> 表示「本实现能在进程内完成召回」。本地引擎已把检索从 Python MCP 收回，
+/// 因此为 true；它仍是 API 形状，不是「系统能不能检索」的总闸。
 /// </remarks>
 public sealed record KnowledgeCapabilities(bool Retrieve, bool Ask, bool Upload, bool Rerank);
 
@@ -115,4 +115,15 @@ public interface IKnowledgeEngine
     Task<IndexResult> IndexDocumentAsync(string documentId, CancellationToken cancellationToken);
 
     Task<RemoveResult> RemoveDocumentAsync(string documentId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 召回：返回带两路原始分数的候选，<b>不做够不够的判定</b>。
+    /// </summary>
+    /// <remarks>
+    /// 判定（<c>SufficiencyGate</c>）留在调用方，因为它是判据不是可替换能力：
+    /// 换一个知识引擎，判定规则也不该跟着换。返回空表示两路都没有候选，
+    /// 与「候选都被阈值挡掉」在调用方看来都是「没有依据」。
+    /// </remarks>
+    Task<IReadOnlyList<RetrievalHit>> RetrieveAsync(
+        string query, int? topK, CancellationToken cancellationToken);
 }

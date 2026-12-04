@@ -20,13 +20,14 @@ public sealed record EvidenceRef(string FragmentId, string FileName, int Ordinal
 
 /// <summary>
 /// 四道校验的 Stage 名，同时是 <see cref="TraceEvent.Stage"/> 的取值。
-/// 按序：Schema → Permission → BusinessRule → Audit（M1 设计 §4）。
+/// 按序：Schema → Permission → BusinessRule → Policy → Audit（M1 设计 §4，2026-12 增第五道）。
 /// </summary>
 public static class AuditStages
 {
     public const string Schema = "schema";
     public const string Permission = "permission";
     public const string BusinessRule = "business_rule";
+    public const string Policy = "policy";
     public const string Audit = "audit";
     public const string Execute = "execute";
 }
@@ -47,6 +48,43 @@ public interface IPermissionQuery
 public interface IBusinessRule
 {
     ValueTask<RuleDecision> EvaluateAsync(ActionRequest request, CancellationToken ct);
+}
+
+/// <summary>
+/// 注入口 4：制度依据声明。域在 <see cref="ActionSpec.PolicyBasis"/> 里写的<b>数据</b>：
+/// 这个动作依据什么制度条文。底座只透传给判定口，不理解内容——判定依据来自对方制度，
+/// 判定本身必须是代码（纯函数），这是「拿掉模型还能安全地拒绝」在这道闸上的成立方式。
+/// </summary>
+/// <param name="Query">判定用的检索语句。写成"这条动作需要回答什么制度问题"，而不是关键词堆。</param>
+/// <param name="Description">给人看的说明；审计与审批单展示用，不参与决策。</param>
+public sealed record PolicyBasis(string Query, string? Description = null);
+
+/// <summary>制度闸查询。底座只透传三样：谁在申请、申请什么动作、依据声明原文。</summary>
+public sealed record PolicyBasisQuery(string Subject, string ActionKey, PolicyBasis Basis);
+
+/// <summary>制度闸结论的取值。映射在网关里，判定口只报事实。</summary>
+public static class PolicyOutcomes
+{
+    /// <summary>库里有明确依据（有赢家且够近）→ 放行，按 Spec 原有审批档位走。</summary>
+    public const string Answered = "answered";
+
+    /// <summary>像但分不出（够近却无赢家）→ 升级人工审批；审批在场时由人定夺。</summary>
+    public const string Weak = "weak";
+
+    /// <summary>库里没有依据 → 拒绝自动执行（policy_no_basis）。人工渠道不受影响。</summary>
+    public const string NoBasis = "no_basis";
+
+    /// <summary>判定基础设施不可用（引擎未接 / 阈值未配 / 检索故障）→ 拒绝，绝不静默放行。</summary>
+    public const string Unavailable = "unavailable";
+}
+
+/// <summary>制度闸结论。<paramref name="Citations"/> 落审计（依据哪份文件、第几块），底座不理解内容。</summary>
+public sealed record PolicyDecision(string Outcome, string Reason, IReadOnlyList<EvidenceRef>? Citations);
+
+/// <summary>第 4 道校验（2026-12 增）：制度依据判定。实现由组合根注入；未注入时声明了依据的动作一律拒绝。</summary>
+public interface IPolicyBasisGate
+{
+    ValueTask<PolicyDecision> EvaluateAsync(PolicyBasisQuery query, CancellationToken ct);
 }
 
 /// <summary>第 4 道校验：审计留痕。写不进去必须拒绝（fail-closed）。</summary>
