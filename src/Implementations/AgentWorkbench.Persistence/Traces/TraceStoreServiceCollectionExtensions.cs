@@ -28,6 +28,10 @@ public static class TraceStoreServiceCollectionExtensions
         services.AddSingleton<IExecutionTraceStore>(sp => sp.GetRequiredService<ExecutionTraceStore>());
         services.AddSingleton<IExecutionTraceWriter>(sp => sp.GetRequiredService<ExecutionTraceStore>());
         services.AddSingleton<IExecutionTraceReader>(sp => sp.GetRequiredService<ExecutionTraceStore>());
+
+        // 「一次输入」的合并视图：跨 agent_runs / agent_steps / action_trace / action_results 四张表，
+        // 只能由持久化层实现（内核不认识客户端消息，观测模块不认识动作审计）。
+        services.AddSingleton<IConversationTraceReader, ConversationTraceReader>();
         return services;
     }
 }

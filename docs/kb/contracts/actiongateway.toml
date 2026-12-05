@@ -203,3 +203,17 @@ path = "tests/AgentWorkbench.ApplicationTests/Traces/TraceCorrelationTests.cs"
 cases = ["T1_动作审计落库时带上一次输入的关联键", "T2_没有来源端口时关联键留空而不是编一个", "T3_run记录落库时带上客户端消息标识", "T4_迁移把关联列补到agent_runs上"]
 strength = "真 SQLite 临时库 + 捕获式仓储：写完直接读列；取不到来源端口时断言两列为 NULL；迁移在新库上跑一遍再查 pragma_table_info"
 mutation = "把 INSERT 的 conversationId 改成 null → T1 红（实测 2026-12-05）；ExecutionTraceStore 不读来源端口 → T3 红；迁移编号复用已删迁移的 34 → 整条被跳过、T4 红（实测 2026-12-05）"
+
+[[contract]]
+id = "ACT-TRACEVIEW-001"
+section = "2.6"
+document = "docs/core/动作闸.md"
+statement = "按「哪一次输入」取合并视图时只搬不猜：同会话不同消息不混入、未收口留 null、坏数据留原文；会话不属于当前身份时 404 且不取数"
+impl_path = "src/Host/AgentWorkbench.Webapi/Controllers/TracesController.cs"
+impl_symbols = ["Get"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Traces/ConversationTraceViewTests.cs"
+cases = ["V1_一份视图里同时给出run步骤动作与现场", "V2_同一会话里别的输入不会串进来", "V3_结果数据坏掉时保留原文而不是当成没有", "V5_会话不属于当前身份时返回404且不取数"]
+strength = "真 SQLite 临时库（跑真迁移建表，手写 DDL 不算）+ 假仓储：同会话插两条不同消息断言互不串入；未收口动作断言 Status 为 null 且现场单独可见；越权时断言 404 且读取器零调用"
+mutation = "RunSql 去掉 client_message_id 条件 → V2 红（实测 2026-12-05）；未收口 status 补成 \"pending\" → V1 红（实测 2026-12-05）；控制器把归属校验挪到取数之后 → V5 的 Calls 断言红（实测 2026-12-05）"
