@@ -217,3 +217,29 @@ path = "tests/AgentWorkbench.ApplicationTests/Traces/ConversationTraceViewTests.
 cases = ["V1_一份视图里同时给出run步骤动作与现场", "V2_同一会话里别的输入不会串进来", "V3_结果数据坏掉时保留原文而不是当成没有", "V5_会话不属于当前身份时返回404且不取数"]
 strength = "真 SQLite 临时库（跑真迁移建表，手写 DDL 不算）+ 假仓储：同会话插两条不同消息断言互不串入；未收口动作断言 Status 为 null 且现场单独可见；越权时断言 404 且读取器零调用"
 mutation = "RunSql 去掉 client_message_id 条件 → V2 红（实测 2026-12-05）；未收口 status 补成 \"pending\" → V1 红（实测 2026-12-05）；控制器把归属校验挪到取数之后 → V5 的 Calls 断言红（实测 2026-12-05）"
+
+[[contract]]
+id = "ACT-AUDITFAIL-002"
+section = "2.6"
+document = "docs/core/动作闸.md"
+statement = "执行前审计失败则拒绝；执行后审计失败不回滚副作用，但结果带 audit_complete=0，且能从视图、日志、库三处看出来"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
+impl_symbols = ["WriteAsync", "ExecuteAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/AuditFailureTests.cs"
+cases = ["F1_执行后审计写失败时结果照落并标记不完整", "F2_审计正常时结果标记为完整", "F3_挂起留痕写不进去时不挂起也不执行", "F4_审批留痕写不进去时不执行且待办留在原地"]
+strength = "阶段级故障注入（只让 approval 或 execute 那一笔失败）：执行后失败断言执行体仍跑一次、结果仍在、标记为假；执行前失败断言执行体零调用、待办撤销或留在原地"
+mutation = "执行段标记写死 true → F1 红；approval/allow 的返回值判断去掉 → F4 红（执行体被调用）；挂起失败后的 Resume 去掉 → F3 的待办撤销断言红（均实测 2026-12-06）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
+cases = ["S11_审计完整性标记随结果落库", "S12_旧表补列后历史行按完整处理"]
+strength = "真 SQLite：写 false 落 0、默认落 1；把表换成旧形状后跑 Ensure，历史行补列后读到 1（不是 NULL）"
+mutation = "INSERT 的 audit_complete 写死 1 → S11 红；补列定义去掉默认值 → S12 红（均实测 2026-12-06）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Traces/ConversationTraceViewTests.cs"
+cases = ["V8_审计不完整的结果在视图里能看出来"]
+strength = "合并视图读真库：audit_complete=0 的结果在视图里 AuditComplete=false，且状态仍是 succeeded（证明它不是靠状态伪装）"
+mutation = "视图固定返回 true → V8 红（实测 2026-12-06）"

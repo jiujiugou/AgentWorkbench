@@ -28,7 +28,8 @@ public static class ActionStoreSchema
             code        TEXT NOT NULL,
             external_id TEXT NULL,
             error_code  TEXT NULL,
-            data_json   TEXT NOT NULL
+            data_json   TEXT NOT NULL,
+            audit_complete INTEGER NOT NULL DEFAULT 1
         )
         """,
         // request_id 上的主键就是并发唯一约束：INSERT OR IGNORE 只有一次能生效。
@@ -74,19 +75,28 @@ public static class ActionStoreSchema
         EnsureColumn(connection, "action_trace", "conversation_id");
         EnsureColumn(connection, "action_trace", "client_message_id");
 
+        // 执行后审计写失败时落 0：副作用已经发生、不能回滚，但这条结果必须能自己声明
+        // 「证据缺一段」。默认 1 让历史行与新行语义一致——老数据当时确实是写全的。
+        EnsureColumn(connection, "action_results", "audit_complete", "INTEGER NOT NULL DEFAULT 1");
+
         // 索引依赖上面两列，只能放在补列之后。
         connection.Execute(
             "CREATE INDEX IF NOT EXISTS ix_action_trace_correlation " +
             "ON action_trace(conversation_id, client_message_id)");
     }
 
-    /// <summary>列不存在才加。SQLite 没有 ADD COLUMN IF NOT EXISTS，只能先查 pragma。</summary>
-    private static void EnsureColumn(IDbConnection connection, string table, string column)
+    /// <summary>
+    /// 列不存在才加。SQLite 没有 ADD COLUMN IF NOT EXISTS，只能先查 pragma。
+    /// <paramref name="definition"/> 默认「可空 TEXT」；需要默认值或 NOT NULL 时由调用方给完整定义
+    /// ——SQLite 的 ADD COLUMN 对 NOT NULL 列必须带默认值，否则老行无法满足约束。
+    /// </summary>
+    private static void EnsureColumn(
+        IDbConnection connection, string table, string column, string definition = "TEXT NULL")
     {
         var exists = connection.ExecuteScalar<long>(
             $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = @name",
             new { name = column });
         if (exists == 0)
-            connection.Execute($"ALTER TABLE {table} ADD COLUMN {column} TEXT NULL");
+            connection.Execute($"ALTER TABLE {table} ADD COLUMN {column} {definition}");
     }
 }

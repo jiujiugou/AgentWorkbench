@@ -67,6 +67,11 @@ public sealed record ConversationStepView(
 /// 结果数据（<c>action_results.data_json</c>）解析后的 JSON。解析失败时为 null 且 <see cref="DataRaw"/> 保留原文，
 /// 让「数据坏了」与「没有数据」分得开。
 /// </param>
+/// <param name="AuditComplete">
+/// 这条结果的审计链是否完整。执行后写审计失败时为 <c>false</c>——副作用已经发生，
+/// 但「谁批的、变成什么」这一段没记上。<b>看到 false 就该去查日志，而不是把它当成正常终态。</b>
+/// 未收口（没有结果行）时为 <c>true</c>：还没有审计可缺。
+/// </param>
 public sealed record ConversationActionView(
     string RequestId,
     string ActionKey,
@@ -77,6 +82,7 @@ public sealed record ConversationActionView(
     string? ErrorCode,
     JsonElement? Data,
     string? DataRaw,
+    bool AuditComplete,
     string? SubmittedAt,
     IReadOnlyList<ConversationAuditEventView> Events);
 

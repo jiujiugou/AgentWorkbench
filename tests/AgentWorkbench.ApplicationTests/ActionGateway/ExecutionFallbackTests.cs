@@ -58,7 +58,7 @@ public sealed class ExecutionFallbackTests
             return ValueTask.FromResult<ActionResult?>(_loads == 1 ? null : _prior);
         }
 
-        public ValueTask SaveResultAsync(ActionResult result, CancellationToken ct)
+        public ValueTask SaveResultAsync(ActionResult result, CancellationToken ct, bool auditComplete = true)
             => ValueTask.CompletedTask;
     }
 

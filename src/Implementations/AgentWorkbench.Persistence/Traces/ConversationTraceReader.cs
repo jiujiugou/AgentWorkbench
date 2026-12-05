@@ -50,7 +50,7 @@ public sealed class ConversationTraceReader : IConversationTraceReader
     /// <summary>只取本组动作的结果行：子查询而不是把 requestId 列表拼进 SQL，避免参数个数随动作数增长。</summary>
     private const string ResultSql =
         "SELECT request_id AS RequestId, status AS Status, code AS Code, external_id AS ExternalId, " +
-        "error_code AS ErrorCode, data_json AS DataJson FROM action_results " +
+        "error_code AS ErrorCode, data_json AS DataJson, audit_complete AS AuditComplete FROM action_results " +
         "WHERE request_id IN (SELECT DISTINCT request_id FROM action_trace " +
         " WHERE conversation_id = @conversationId AND client_message_id = @clientMessageId)";
 
@@ -107,6 +107,9 @@ public sealed class ConversationTraceReader : IConversationTraceReader
                 result?.ErrorCode,
                 ParseData(result?.DataJson, out var raw),
                 raw,
+                // 没有结果行时也算「完整」：这一单还没收口，没有审计可缺。
+                // 只有明确落了 0 才是「执行了但证据缺一段」。
+                result is null || result.AuditComplete != 0,
                 events[0].At,
                 events));
         }
@@ -221,6 +224,7 @@ public sealed class ConversationTraceReader : IConversationTraceReader
         public string? ExternalId { get; set; }
         public string? ErrorCode { get; set; }
         public string DataJson { get; set; } = string.Empty;
+        public long AuditComplete { get; set; } = 1;
     }
 
     private sealed class CheckpointRow

@@ -11,6 +11,7 @@ public sealed class InMemoryActionRunStore : IActionRunStore
     private readonly object _gate = new();
     private readonly Dictionary<string, RunCheckpoint> _checkpoints = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ActionResult> _results = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _auditComplete = new(StringComparer.Ordinal);
     private readonly HashSet<string> _claims = new(StringComparer.Ordinal);
 
     public int ClaimAttempts { get; private set; }
@@ -88,10 +89,25 @@ public sealed class InMemoryActionRunStore : IActionRunStore
             return ValueTask.FromResult(_results.TryGetValue(requestId, out var r) ? r : null);
     }
 
-    public ValueTask SaveResultAsync(ActionResult result, CancellationToken ct)
+    public ValueTask SaveResultAsync(ActionResult result, CancellationToken ct, bool auditComplete = true)
     {
-        lock (_gate) _results[result.RequestId] = result;
+        lock (_gate)
+        {
+            _results[result.RequestId] = result;
+            _auditComplete[result.RequestId] = auditComplete;
+        }
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// 某条结果的审计链是否完整；没有这条结果时返回 <c>null</c>。
+    /// 内存实现也留这个读口，否则「执行后审计失败要留标记」在测试里只能靠 SQLite 验，
+    /// 而那会让所有网关用例都被迫起一个临时库。
+    /// </summary>
+    public bool? AuditComplete(string requestId)
+    {
+        lock (_gate)
+            return _auditComplete.TryGetValue(requestId, out var complete) ? complete : null;
     }
 
     /// <summary>

@@ -143,11 +143,12 @@ public sealed class ConversationTraceViewTests
 
     private static void InsertResult(
         IDbConnectionFactory connections, string requestId, string status, string code,
-        string? externalId, string dataJson)
+        string? externalId, string dataJson, bool auditComplete = true)
     {
         Exec(connections,
-            "INSERT INTO action_results(request_id, status, code, external_id, data_json) VALUES(" +
-            $"'{requestId}', '{status}', '{code}', {(externalId is null ? "NULL" : $"'{externalId}'")}, '{dataJson}')");
+            "INSERT INTO action_results(request_id, status, code, external_id, data_json, audit_complete) VALUES(" +
+            $"'{requestId}', '{status}', '{code}', {(externalId is null ? "NULL" : $"'{externalId}'")}, " +
+            $"'{dataJson}', {(auditComplete ? 1 : 0)})");
     }
 
     private static void InsertCheckpoint(IDbConnectionFactory connections, string requestId, string state)
@@ -276,6 +277,28 @@ public sealed class ConversationTraceViewTests
             var view = await new ConversationTraceReader(connections).ReadAsync(Conversation, Message);
             Assert.Empty(view.Runs);
             Assert.Empty(view.Actions);
+        }
+        finally { cleanup(); }
+    }
+
+    [Fact]
+    public async Task V8_审计不完整的结果在视图里能看出来()
+    {
+        // 负控：视图固定给 true（或 SQL 不取 audit_complete 列）→ 本条红。
+        // 这一格的意义：结果看起来一切正常，但「谁批的、变成什么」那一段没记上——
+        // 排障时最怕的就是这种「表面完整」。
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            InsertRun(connections, Conversation, Message);
+            InsertTrace(connections, "req-gap", "submit", "allow", "a.b", Conversation, Message);
+            InsertResult(connections, "req-gap", "succeeded", "ok", "PO-9", "{}", auditComplete: false);
+
+            var view = await new ConversationTraceReader(connections).ReadAsync(Conversation, Message);
+
+            var action = Assert.Single(view.Actions);
+            Assert.Equal("succeeded", action.Status);
+            Assert.False(action.AuditComplete);
         }
         finally { cleanup(); }
     }

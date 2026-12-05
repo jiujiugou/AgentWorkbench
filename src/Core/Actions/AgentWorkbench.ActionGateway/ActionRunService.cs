@@ -107,8 +107,12 @@ public sealed class ActionRunService : IActionRunAdmin
             }
 
             approver = decision.Approver;
+            // 审计写不进去就不执行：副作用还没发生，此时拒绝是安全的。
+            // 反过来——执行了却没有审批记录——事后无法回答「谁批的」，而这正是审批存在的理由。
+            if (!await WriteAsync(request, "approval", "allow", decision.Reason, approver, null, ct))
+                return ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed);
+
             await _store.ResumeAsync(request.RequestId, ct);
-            await WriteAsync(request, "approval", "allow", decision.Reason, approver, null, ct);
         }
 
         return await ExecuteAsync(set, spec, request, approver, ct);
@@ -141,9 +145,14 @@ public sealed class ActionRunService : IActionRunAdmin
             ActionRunStates.PendingApproval,
             PendingRequestCodec.Encode(request),
             ct);
-        await WriteAsync(request, "approval", "pending",
-            blocked.PolicyEscalated ? "policy weak; waiting for human approval" : "waiting for human approval",
-            null, null, ct);
+        if (!await WriteAsync(request, "approval", "pending",
+                blocked.PolicyEscalated ? "policy weak; waiting for human approval" : "waiting for human approval",
+                null, null, ct))
+        {
+            // 撤销挂起：留一条没有审计的待办，等于让人去批一件查不到来历的事。
+            await _store.ResumeAsync(request.RequestId, ct);
+            return ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed);
+        }
 
         return new ActionResult(
             request.RequestId,
@@ -199,8 +208,12 @@ public sealed class ActionRunService : IActionRunAdmin
         if (spec is null)
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.SpecNotFound);
 
+        // 顺序与上面两处一致：先留痕，再出队，最后执行。写不进去时待办留在原地，
+        // 人可以再批一次——此时这一单还没碰外部系统，重批不会造成第二次副作用。
+        if (!await WriteAsync(request, "approval", "allow", "approved by human", approver, null, ct))
+            return ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed);
+
         await _store.ResumeAsync(requestId, ct);
-        await WriteAsync(request, "approval", "allow", "approved by human", approver, null, ct);
         return await ExecuteAsync(set, spec, request, approver, ct);
     }
 
@@ -364,8 +377,12 @@ public sealed class ActionRunService : IActionRunAdmin
                 : ActionResults.Fail(request.RequestId, ActionRejectionCodes.Timeout);
         }
 
-        await WriteAsync(request, AuditStages.Execute, result.Status, result.Code, approver, result.ExternalId, ct);
-        await _store.SaveResultAsync(result, ct);
+        // 执行段是唯一「副作用已经发生、无法回滚」的地方，所以这里不能像前面那样拒绝。
+        // 写失败时结果照落，但带上 audit_complete=0：这条结果自己声明「证据缺一段」，
+        // 视图能看见、日志有 ERROR、SQL 能数出来。把「没记上账」和「没做」分开，是这条的意义。
+        var auditComplete = await WriteAsync(
+            request, AuditStages.Execute, result.Status, result.Code, approver, result.ExternalId, ct);
+        await _store.SaveResultAsync(result, ct, auditComplete);
 
         // 终态已落库，才清执行中记录。走到这里说明这一单已经有结论了。
         // 清不掉（例如进程恰好死在这一行）也不丢结论：扫尾见到 executing + 既有终态会直接清。
@@ -373,7 +390,16 @@ public sealed class ActionRunService : IActionRunAdmin
         return result;
     }
 
-    private async ValueTask WriteAsync(
+    /// <summary>
+    /// 写一条审计，返回是否写进去了。
+    ///
+    /// <para>
+    /// 调用方分两类：<b>执行前</b>必须看返回值——写不进去就拒绝，因为副作用还没发生；
+    /// <b>执行后</b>只看不拦——副作用已经发生，拒绝等于撒谎，改为在结果上留标记。
+    /// 拒绝路径（deny）的返回值可以丢：它本来就不执行，写不进去只是「这次拒绝没留痕」。
+    /// </para>
+    /// </summary>
+    private async ValueTask<bool> WriteAsync(
         ActionRequest request,
         string stage,
         string outcome,
@@ -382,7 +408,16 @@ public sealed class ActionRunService : IActionRunAdmin
         string? externalId,
         CancellationToken ct)
     {
-        await _trace.WriteAsync(
+        var write = await _trace.WriteAsync(
             TraceEvents.Create(request, stage, outcome, result, approver, externalId), ct);
+        if (write.Written)
+            return true;
+
+        // 审计写不进去必须有人知道：它不是「没做」，是「做了但没记上」。
+        // 只记标识与阶段，不记参数正文——参数属于审计表，日志不是它的第二份。
+        _logger?.LogError(
+            "审计写入失败 stage={Stage} request={RequestId} actionKey={ActionKey} reason={Reason}",
+            stage, request.RequestId, request.ActionKey, write.Reason);
+        return false;
     }
 }

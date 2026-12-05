@@ -294,7 +294,7 @@ public sealed class 编排约束Tests
             _checkpoints[id] = new RunCheckpoint(id, ActionRunStates.Executing, blob, DateTimeOffset.UtcNow);
             return ValueTask.FromResult(true);
         }
-        public ValueTask SaveResultAsync(ActionResult result, CancellationToken ct)
+        public ValueTask SaveResultAsync(ActionResult result, CancellationToken ct, bool auditComplete = true)
         {
             _results[result.RequestId] = result;
             return ValueTask.CompletedTask;

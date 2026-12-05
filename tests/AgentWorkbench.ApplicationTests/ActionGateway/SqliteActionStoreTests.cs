@@ -288,4 +288,85 @@ public sealed class SqliteActionStoreTests
         }
         finally { cleanup(); }
     }
+
+    /// <summary>
+    /// S11：执行后审计失败的结果，落库时自己声明「证据缺一段」。
+    ///
+    /// <para>
+    /// 负控：把 INSERT 的 <c>audit_complete</c> 写死 1 → 本条红。它挡的是「审计没写进去、
+    /// 结果看起来却一切正常」——那种情况下事后只能靠猜。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task S11_审计完整性标记随结果落库()
+    {
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            var store = new SqliteActionRunStore(connections);
+            var result = new ActionResult(
+                "audit-1", ActionStatuses.Succeeded, ActionSuccessCodes.Completed, "EXT-1", null,
+                ActionResults.Empty);
+
+            await store.SaveResultAsync(result, CancellationToken.None, auditComplete: false);
+            await store.SaveResultAsync(result with { RequestId = "audit-2" }, CancellationToken.None);
+
+            using var connection = connections.Create();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                "SELECT request_id, audit_complete FROM action_results ORDER BY request_id";
+            using var reader = command.ExecuteReader();
+
+            Assert.True(reader.Read());
+            Assert.Equal("audit-1", reader.GetString(0));
+            Assert.Equal(0L, reader.GetInt64(1));
+
+            Assert.True(reader.Read());
+            Assert.Equal("audit-2", reader.GetString(0));
+            Assert.Equal(1L, reader.GetInt64(1));
+        }
+        finally { cleanup(); }
+    }
+
+    /// <summary>
+    /// S12：旧库补列——历史行必须被赋予「当时确实写全了」的语义，而不是默认 0。
+    ///
+    /// <para>
+    /// 负控：把补列的默认值去掉（<c>INTEGER NULL</c>）→ 老行读成 NULL，视图会把历史单全标成「不完整」，本条红。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void S12_旧表补列后历史行按完整处理()
+    {
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            // 造一张没有 audit_complete 的旧表，模拟升级前的库。
+            // 先建出全套表（NewDatabase 只给连接，建表发生在存储构造时），再把它换成旧形状。
+            ActionStoreSchema.Ensure(connections);
+            Exec(connections,
+                "DROP TABLE action_results; " +
+                "CREATE TABLE action_results (" +
+                " request_id TEXT PRIMARY KEY NOT NULL, status TEXT NOT NULL, code TEXT NOT NULL," +
+                " external_id TEXT NULL, error_code TEXT NULL, data_json TEXT NOT NULL); " +
+                "INSERT INTO action_results(request_id, status, code, data_json)" +
+                " VALUES('legacy-1', 'succeeded', 'completed', '{}')");
+
+            ActionStoreSchema.Ensure(connections);
+
+            using var connection = connections.Create();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT audit_complete FROM action_results WHERE request_id = 'legacy-1'";
+            Assert.Equal(1L, Convert.ToInt64(command.ExecuteScalar()));
+        }
+        finally { cleanup(); }
+    }
+
+    private static void Exec(IDbConnectionFactory connections, string sql)
+    {
+        using var connection = connections.Create();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
 }

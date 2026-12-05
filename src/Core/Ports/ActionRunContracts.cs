@@ -70,7 +70,21 @@ public interface IActionRunStore
         string requestId, string? idempotencyKey, string progressBlob, CancellationToken ct);
 
     ValueTask<ActionResult?> LoadResultAsync(string requestId, CancellationToken ct);
-    ValueTask SaveResultAsync(ActionResult result, CancellationToken ct);
+
+    /// <summary>
+    /// 落终态。
+    /// </summary>
+    /// <param name="auditComplete">
+    /// 这条结果对应的审计链是否完整。<b>执行之后</b>写审计失败时为 <c>false</c>——
+    /// 副作用已经发生，不能因为「没记上账」就否认它，但这条结果必须自己声明「证据缺一段」。
+    /// 默认 <c>true</c>：调用方不关心这个维度时（拒绝收口、扫尾补终态）行为不变。
+    /// <para>
+    /// 为什么不塞进 <see cref="ActionResult"/>：那是动作的结论（成没成、为什么），
+    /// 而审计完整性是<b>记录本身的元数据</b>。混进结论会让每个构造点都被迫回答一个
+    /// 与业务无关的问题，也会让「结果」这个词同时指两件事。
+    /// </para>
+    /// </param>
+    ValueTask SaveResultAsync(ActionResult result, CancellationToken ct, bool auditComplete = true);
 }
 
 /// <summary>审计反查：按 request_id 取回完整轨迹，供「谁 / 何时 / 看到什么 / 依据哪条规则 / 变成什么」复核。</summary>

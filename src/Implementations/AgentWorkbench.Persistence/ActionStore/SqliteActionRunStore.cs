@@ -159,7 +159,7 @@ public sealed class SqliteActionRunStore : IActionRunStore
         return row is null ? null : ToResult(row);
     }
 
-    public async ValueTask SaveResultAsync(ActionResult result, CancellationToken ct)
+    public async ValueTask SaveResultAsync(ActionResult result, CancellationToken ct, bool auditComplete = true)
     {
         var dataJson = result.Data.ValueKind == JsonValueKind.Undefined
             ? "{}"
@@ -167,8 +167,8 @@ public sealed class SqliteActionRunStore : IActionRunStore
         using var connection = _connections.Create();
         await connection.ExecuteAsync(new CommandDefinition(
             "INSERT OR REPLACE INTO action_results" +
-            "(request_id, status, code, external_id, error_code, data_json) " +
-            "VALUES(@requestId, @status, @code, @externalId, @errorCode, @dataJson)",
+            "(request_id, status, code, external_id, error_code, data_json, audit_complete) " +
+            "VALUES(@requestId, @status, @code, @externalId, @errorCode, @dataJson, @auditComplete)",
             new
             {
                 requestId = result.RequestId,
@@ -177,6 +177,8 @@ public sealed class SqliteActionRunStore : IActionRunStore
                 externalId = result.ExternalId,
                 errorCode = result.ErrorCode,
                 dataJson,
+                // 0/1 而不是 bool：这一列要被 SQL 直接数，且旧库补列时用的是同一个默认值。
+                auditComplete = auditComplete ? 1 : 0,
             },
             cancellationToken: ct));
     }

@@ -13,6 +13,16 @@ public sealed class InMemoryTraceStore : ITraceSink, IAuditQuery, IActionHistory
     private readonly List<TraceEvent> _events = [];
 
     public bool Available { get; set; } = true;
+
+    /// <summary>
+    /// 只让某一个阶段的写入失败；<c>null</c> 表示全部成功。
+    /// <para>
+    /// 用来区分「审计整体不可用」与「某一笔写失败」：前者在第四道闸就被拒绝，
+    /// 动作根本进不了执行段；而「执行后那一笔失败」必须靠阶段级故障才模拟得出来。
+    /// </para>
+    /// </summary>
+    public string? FailOnStage { get; set; }
+
     public int WriteAttempts { get; private set; }
 
     public IReadOnlyList<TraceEvent> Events
@@ -27,6 +37,8 @@ public sealed class InMemoryTraceStore : ITraceSink, IAuditQuery, IActionHistory
             WriteAttempts++;
             if (!Available)
                 return ValueTask.FromResult(new AuditWriteResult(false, "trace sink unavailable; fail-closed"));
+            if (FailOnStage is not null && string.Equals(trace.Stage, FailOnStage, StringComparison.Ordinal))
+                return ValueTask.FromResult(new AuditWriteResult(false, $"stage {trace.Stage} write failed"));
             _events.Add(trace);
         }
         return ValueTask.FromResult(new AuditWriteResult(true, "written"));
