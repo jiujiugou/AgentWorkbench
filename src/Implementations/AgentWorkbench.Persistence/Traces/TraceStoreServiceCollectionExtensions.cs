@@ -1,4 +1,6 @@
 using AgentWorkbench.Observability;
+using AgentWorkbench.Ports;
+using Microsoft.Extensions.Logging;
 
 namespace AgentWorkbench.Persistence;
 
@@ -18,7 +20,11 @@ public static class TraceStoreServiceCollectionExtensions
     {
         // 一个实例满足两种用途：内核注入写口，回放端点注入读口。
         // 分开注册是为了让「内核不读」体现在构造函数上，而不是靠注释约定。
-        services.AddSingleton<ExecutionTraceStore>();
+        // 来源端口可选：取得到就把「哪一次输入」写进 agent_runs.client_message_id。
+        services.AddSingleton<ExecutionTraceStore>(sp => new ExecutionTraceStore(
+            sp.GetRequiredService<IAgentRunRepository>(),
+            sp.GetRequiredService<ILogger<ExecutionTraceStore>>(),
+            sp.GetService<IActionOriginProvider>()));
         services.AddSingleton<IExecutionTraceStore>(sp => sp.GetRequiredService<ExecutionTraceStore>());
         services.AddSingleton<IExecutionTraceWriter>(sp => sp.GetRequiredService<ExecutionTraceStore>());
         services.AddSingleton<IExecutionTraceReader>(sp => sp.GetRequiredService<ExecutionTraceStore>());

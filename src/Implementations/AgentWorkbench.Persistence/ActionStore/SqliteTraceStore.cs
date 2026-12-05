@@ -34,11 +34,18 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
         "ORDER BY MIN(t.at) DESC LIMIT @limit";
 
     private readonly IDbConnectionFactory _connections;
+    private readonly IActionOriginProvider? _origin;
     private int _writeAttempts;
 
-    public SqliteTraceStore(IDbConnectionFactory connections)
+    /// <param name="origin">
+    /// 输入来源端口，可选：用来把「哪一次输入」写进 <c>conversation_id</c> / <c>client_message_id</c>。
+    /// 关联元数据在落库边界补齐，<see cref="TraceEvent"/> 的形状不动——
+    /// 审计事件本身只回答「这一单发生了什么」，不负责标识它属于哪次输入。
+    /// </param>
+    public SqliteTraceStore(IDbConnectionFactory connections, IActionOriginProvider? origin = null)
     {
         _connections = connections;
+        _origin = origin;
         ActionStoreSchema.Ensure(connections);
     }
 
@@ -58,8 +65,10 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
             using var connection = _connections.Create();
             var written = await connection.ExecuteAsync(new CommandDefinition(
                 "INSERT INTO action_trace" +
-                "(request_id, stage, outcome, intent, arguments, approver, result, external_id, at) " +
-                "VALUES(@requestId, @stage, @outcome, @intent, @arguments, @approver, @result, @externalId, @at)",
+                "(request_id, stage, outcome, intent, arguments, approver, result, external_id, at, " +
+                " conversation_id, client_message_id) " +
+                "VALUES(@requestId, @stage, @outcome, @intent, @arguments, @approver, @result, @externalId, @at, " +
+                " @conversationId, @clientMessageId)",
                 new
                 {
                     requestId = trace.RequestId,
@@ -71,6 +80,9 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
                     result = trace.Result,
                     externalId = trace.ExternalId,
                     at = trace.At.ToString("o", CultureInfo.InvariantCulture),
+                    // 关联键取自作用域：写入端补齐，事件本身不携带。取不到为 NULL（HTTP 递单入口）。
+                    conversationId = _origin?.ConversationId,
+                    clientMessageId = _origin?.ClientMessageId,
                 },
                 cancellationToken: ct));
             return new AuditWriteResult(written == 1, "written");

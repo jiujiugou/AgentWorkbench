@@ -46,12 +46,20 @@ public sealed class ChainFixture : WebApplicationFactory<Program>, IDisposable
     protected override IHost CreateHost(IHostBuilder builder)
     {
         var suffix = Interlocked.Increment(ref _counter);
+        var dbPath = Path.Combine(Path.GetTempPath(), $"aw-chain-{Environment.ProcessId}-{suffix}.db");
+
+        // 库路径必须走 HostConfiguration：ConfigureAppConfiguration 的源要到 builder.Build() 才生效，
+        // 而 AddNitroPersistence 在 Program 正文里就把它读走了——于是覆盖不生效，测试全写进开发库。
+        // 表现是两条链并行时抢同一个文件（偶发红），且开发库里堆满测试数据。
+        builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Storage:DbPath"] = dbPath }));
+
         builder.ConfigureAppConfiguration((_, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 // 每个 fixture 一个独立临时库，测试之间不串数据。
-                ["Storage:DbPath"] = Path.Combine(Path.GetTempPath(), $"aw-chain-{Environment.ProcessId}-{suffix}.db"),
+                ["Storage:DbPath"] = dbPath,
                 ["Actions:ActionSet"] = "FakeActionSet",
                 ["Mcp:Enabled"] = "false",
                 ["Identity:SeedDemo"] = "true",

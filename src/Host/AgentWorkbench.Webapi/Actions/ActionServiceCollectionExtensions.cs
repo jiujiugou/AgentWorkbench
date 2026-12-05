@@ -72,7 +72,10 @@ public static class ActionServiceCollectionExtensions
             // 只换存储介质：四道网关、ActionRunService 的顺序与失败默认一概不动。
             // 幂等领取由 action_idempotency 的主键唯一约束保证，不再依赖进程内字典。
             services.AddSingleton<SqliteActionRunStore>();
-            services.AddSingleton<SqliteTraceStore>();
+            // 来源端口可选：取得到就把「哪一次输入」写进 action_trace，取不到留 NULL。
+            services.AddSingleton<SqliteTraceStore>(sp => new SqliteTraceStore(
+                sp.GetRequiredService<IDbConnectionFactory>(),
+                sp.GetService<IActionOriginProvider>()));
             services.AddSingleton<IActionRunStore>(sp => sp.GetRequiredService<SqliteActionRunStore>());
             services.AddSingleton<ITraceSink>(sp => sp.GetRequiredService<SqliteTraceStore>());
             services.AddSingleton<IAuditQuery>(sp => sp.GetRequiredService<SqliteTraceStore>());

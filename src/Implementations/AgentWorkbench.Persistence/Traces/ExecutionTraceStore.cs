@@ -1,4 +1,5 @@
 using AgentWorkbench.Observability;
+using AgentWorkbench.Ports;
 using AgentWorkbench.Shared;
 
 namespace AgentWorkbench.Persistence;
@@ -16,11 +17,21 @@ public sealed class ExecutionTraceStore : IExecutionTraceStore
 
     private readonly IAgentRunRepository _repository;
     private readonly ILogger<ExecutionTraceStore> _logger;
+    private readonly IActionOriginProvider? _origin;
 
-    public ExecutionTraceStore(IAgentRunRepository repository, ILogger<ExecutionTraceStore> logger)
+    /// <param name="origin">
+    /// 输入来源端口，可选：用来把「哪一次输入」写进 <c>agent_runs.client_message_id</c>。
+    /// 放在这里而不是放进 <see cref="ExecutionTrace"/>：内核不认识「客户端消息」这个概念，
+    /// 那是宿主入口的事；关联元数据在落库边界补齐，记录形状不动。
+    /// </param>
+    public ExecutionTraceStore(
+        IAgentRunRepository repository,
+        ILogger<ExecutionTraceStore> logger,
+        IActionOriginProvider? origin = null)
     {
         _repository = repository;
         _logger = logger;
+        _origin = origin;
     }
 
     public async Task<long> SaveAsync(ExecutionTrace trace, CancellationToken cancellationToken = default)
@@ -29,6 +40,7 @@ public sealed class ExecutionTraceStore : IExecutionTraceStore
         var runId = await _repository.InsertRunAsync(new AgentRunRecord
         {
             SessionId = trace.SessionId,
+            ClientMessageId = _origin?.ClientMessageId,
             Status = trace.Status,
             Iterations = trace.Iterations,
             Model = trace.Model,

@@ -189,3 +189,17 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RunRecoveryTests.cs"
 cases = ["R1_执行中崩溃后扫尾查证收口且不重放写动作", "R2_查证没有结论时标未知且不重放", "R7_查证本身失败时保留记录下次再试"]
 strength = "内存假件：写分支抛异常模拟崩溃现场，之后查证分别返回成功 / 失败 / 抛异常；计数直接证明写只发生一次、查证只发生一次"
 mutation = "把 VerifyOnlyAsync 换成执行写动作 → R1 的 WriteCallCount 变 2，红；把 ExecuteAsync 的 TryBeginExecutionAsync 换成「只领取、不写 executing」→ R1 扫不到记录，Scanned=0，红"
+
+[[contract]]
+id = "ACT-CORRELATION-001"
+section = "2.6"
+document = "docs/core/动作闸.md"
+statement = "动作审计带「哪一次输入」的关联键（会话 + 客户端消息），可与 run 轨迹归到一组；取不到时留 NULL，不编默认值"
+impl_path = "src/Implementations/AgentWorkbench.Persistence/ActionStore/SqliteTraceStore.cs"
+impl_symbols = ["WriteAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Traces/TraceCorrelationTests.cs"
+cases = ["T1_动作审计落库时带上一次输入的关联键", "T2_没有来源端口时关联键留空而不是编一个", "T3_run记录落库时带上客户端消息标识", "T4_迁移把关联列补到agent_runs上"]
+strength = "真 SQLite 临时库 + 捕获式仓储：写完直接读列；取不到来源端口时断言两列为 NULL；迁移在新库上跑一遍再查 pragma_table_info"
+mutation = "把 INSERT 的 conversationId 改成 null → T1 红（实测 2026-12-05）；ExecutionTraceStore 不读来源端口 → T3 红；迁移编号复用已删迁移的 34 → 整条被跳过、T4 红（实测 2026-12-05）"

@@ -172,12 +172,19 @@ public sealed class S01InputIdentityTests : IClassFixture<S01InputIdentityTests.
         protected override IHost CreateHost(IHostBuilder builder)
         {
             var suffix = Interlocked.Increment(ref _counter);
+            var dbPath = Path.Combine(Path.GetTempPath(), $"aw-s01-{Environment.ProcessId}-{suffix}.db");
+
+            // 库路径走 HostConfiguration：ConfigureAppConfiguration 的源要到 Build() 才生效，
+            // 而 Program 正文里 AddNitroPersistence 已经把配置读走了——用那条路覆盖不生效，测试会写进开发库。
+            builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Storage:DbPath"] = dbPath }));
+
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     // 每个 fixture 一个独立临时库，不碰开发库。
-                    ["Storage:DbPath"] = Path.Combine(Path.GetTempPath(), $"aw-s01-{Environment.ProcessId}-{suffix}.db"),
+                    ["Storage:DbPath"] = dbPath,
                     ["Mcp:Enabled"] = "false",
                     ["Identity:SeedDemo"] = "true",
                     ["Harness:ExecutionControl:TimeoutSeconds"] = "60",

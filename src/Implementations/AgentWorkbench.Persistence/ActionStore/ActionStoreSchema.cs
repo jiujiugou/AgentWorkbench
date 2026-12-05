@@ -1,3 +1,4 @@
+using System.Data;
 using AgentWorkbench.Persistence;
 using Dapper;
 
@@ -40,26 +41,52 @@ public static class ActionStoreSchema
         """,
         """
         CREATE TABLE IF NOT EXISTS action_trace (
-            seq         INTEGER PRIMARY KEY AUTOINCREMENT,
-            request_id  TEXT NOT NULL,
-            stage       TEXT NOT NULL,
-            outcome     TEXT NOT NULL,
-            intent      TEXT NOT NULL,
-            arguments   TEXT NOT NULL,
-            approver    TEXT NULL,
-            result      TEXT NULL,
-            external_id TEXT NULL,
-            at          TEXT NOT NULL
+            seq               INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_id        TEXT NOT NULL,
+            stage             TEXT NOT NULL,
+            outcome           TEXT NOT NULL,
+            intent            TEXT NOT NULL,
+            arguments         TEXT NOT NULL,
+            approver          TEXT NULL,
+            result            TEXT NULL,
+            external_id       TEXT NULL,
+            at                TEXT NOT NULL,
+            conversation_id   TEXT NULL,
+            client_message_id TEXT NULL
         )
         """,
         "CREATE INDEX IF NOT EXISTS ix_action_trace_request ON action_trace(request_id)",
     ];
 
     /// <summary>启动时/构造存储时确保表存在。DDL 幂等，重复调用无副作用。</summary>
+    /// <remarks>
+    /// 建表之后还要补两列关联键（<c>conversation_id</c> / <c>client_message_id</c>）：
+    /// <c>CREATE TABLE IF NOT EXISTS</c> 对已存在的旧表是空操作，不会补列。
+    /// 这两列由本类负责而不是迁移 M034——<c>action_trace</c> 的 DDL 源头本来就这里
+    /// （M030 只是回放本列表）。**一张表只让一处加列**，否则两边抢着 ALTER 会撞车。
+    /// </remarks>
     public static void Ensure(IDbConnectionFactory connections)
     {
         using var connection = connections.Create();
         foreach (var statement in Statements)
             connection.Execute(statement);
+
+        EnsureColumn(connection, "action_trace", "conversation_id");
+        EnsureColumn(connection, "action_trace", "client_message_id");
+
+        // 索引依赖上面两列，只能放在补列之后。
+        connection.Execute(
+            "CREATE INDEX IF NOT EXISTS ix_action_trace_correlation " +
+            "ON action_trace(conversation_id, client_message_id)");
+    }
+
+    /// <summary>列不存在才加。SQLite 没有 ADD COLUMN IF NOT EXISTS，只能先查 pragma。</summary>
+    private static void EnsureColumn(IDbConnection connection, string table, string column)
+    {
+        var exists = connection.ExecuteScalar<long>(
+            $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = @name",
+            new { name = column });
+        if (exists == 0)
+            connection.Execute($"ALTER TABLE {table} ADD COLUMN {column} TEXT NULL");
     }
 }
