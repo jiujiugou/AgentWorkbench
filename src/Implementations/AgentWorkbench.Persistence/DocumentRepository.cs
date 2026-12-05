@@ -1,3 +1,4 @@
+using AgentWorkbench.Shared;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgentWorkbench.Persistence;
@@ -8,6 +9,17 @@ public interface IDocumentRepository
     Task UpdateStatusAsync(string id, string status, string? error, int? pageCount, string? parsedAt);
     Task<DocumentRecord?> GetAsync(string id);
     Task<IReadOnlyList<DocumentRecord>> ListAsync();
+
+    /// <summary>
+    /// 没有走到终态的文档（<c>pending</c> / <c>parsing</c>），按创建时间升序。
+    ///
+    /// <para>
+    /// 给「启动恢复」用：解析队列是内存 Channel，进程一死就空，而状态已经落库。
+    /// 两边不同步的结果是文档永远停在「解析中」，只能手动点重解析。
+    /// 只读状态、不判断内容——恢复方拿到 id 再入队即可。
+    /// </para>
+    /// </summary>
+    Task<IReadOnlyList<string>> ListUnfinishedAsync(CancellationToken cancellationToken = default);
     Task<bool> DeleteAsync(string id);
     Task ReplacePagesAsync(string documentId, IReadOnlyList<DocumentPageRecord> pages);
     Task<IReadOnlyList<DocumentPageRecord>> GetPagesAsync(string documentId);
@@ -92,6 +104,19 @@ public sealed class DocumentRepository(
     {
         await using var db = await contextFactory.CreateDbContextAsync();
         return await db.Documents.AsNoTracking().OrderByDescending(d => d.CreatedAt).ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<string>> ListUnfinishedAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await db.Documents
+            .AsNoTracking()
+            // 两种状态一起取：pending 是「还没开始」，parsing 是「开始了但进程没了」。
+            // 后者才是恢复的主要对象——它不会自己回到 pending。
+            .Where(d => d.Status == DocumentStatus.Pending || d.Status == DocumentStatus.Parsing)
+            .OrderBy(d => d.CreatedAt)
+            .Select(d => d.Id)
+            .ToListAsync(cancellationToken);
     }
 
     /// <summary>删除文档记录（级联页与片段）。</summary>

@@ -18,6 +18,9 @@ public static class DocumentsServiceCollectionExtensions
         services.AddSingleton<ITextCleaner, TextCleaner>();
         services.AddSingleton<IChunker, Chunker>();
         services.AddSingleton<DocumentIngestionService>();
+        // 启动恢复：把上一进程留下的 pending / parsing 文档重新入队。
+        // 没有它，队列（内存）与状态（库）在重启后永久错开，文档停在「解析中」。
+        services.AddSingleton<IDocumentParseRecovery, DocumentParseRecovery>();
         services.AddHostedService<DocumentParseWorker>();
 
         // 文档工具：由文档模块自己注册（工具平台不反向依赖文档仓储）

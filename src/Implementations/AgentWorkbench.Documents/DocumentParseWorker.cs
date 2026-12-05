@@ -11,6 +11,7 @@ namespace AgentWorkbench.Documents;
 public sealed class DocumentParseWorker : BackgroundService
 {
     private readonly IDocumentParseQueue _queue;
+    private readonly IDocumentParseRecovery _recovery;
     private readonly IDocumentRepository _repository;
     private readonly IPdfTextExtractor _extractor;
     private readonly ITextFileExtractor _textExtractor;
@@ -23,6 +24,7 @@ public sealed class DocumentParseWorker : BackgroundService
 
     public DocumentParseWorker(
         IDocumentParseQueue queue,
+        IDocumentParseRecovery recovery,
         IDocumentRepository repository,
         IPdfTextExtractor extractor,
         ITextFileExtractor textExtractor,
@@ -34,6 +36,7 @@ public sealed class DocumentParseWorker : BackgroundService
         ILogger<DocumentParseWorker> logger)
     {
         _queue = queue;
+        _recovery = recovery;
         _repository = repository;
         _extractor = extractor;
         _textExtractor = textExtractor;
@@ -48,6 +51,22 @@ public sealed class DocumentParseWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("DocumentParseWorker started.");
+
+        // 先恢复再读队列：队列是内存 Channel，上一进程留下的未完成文档不在里面。
+        // 恢复失败不能拖垮 Worker——否则一次读库异常会让整个解析能力永久停摆；
+        // 记一条 ERROR 后继续，手动重解析仍然可用。
+        try
+        {
+            await _recovery.RecoverAsync(stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "启动恢复失败：未完成的文档没能重新入队，需要手动重解析");
+        }
 
         await foreach (var documentId in _queue.ReadAllAsync(stoppingToken))
         {
