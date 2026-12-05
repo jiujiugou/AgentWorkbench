@@ -115,7 +115,9 @@ public static class ActionServiceCollectionExtensions
             sp.GetRequiredService<ITraceSink>(),
             sp.GetRequiredService<IActionRunStore>(),
             sp.GetService<IAuditQuery>(),
-            sp.GetService<IPolicyBasisGate>()));
+            sp.GetService<IPolicyBasisGate>(),
+            // 日志是可选依赖：容器里没有 ILogger 时照常装配，只少了入口拒绝的痕迹。
+            sp.GetService<ILogger<ActionRunService>>()));
         services.AddSingleton<IActionRunSubmitter>(sp => sp.GetRequiredService<ActionRunService>());
         services.AddSingleton<IActionRunAdmin>(sp => sp.GetRequiredService<ActionRunService>());
 
@@ -140,7 +142,8 @@ public static class ActionServiceCollectionExtensions
             sp.GetRequiredService<IActionSetResolver>(),
             sp.GetRequiredService<IActionSubjectProvider>(),
             sp.GetRequiredService<IActionRunSubmitter>(),
-            sp.GetService<IActionOriginProvider>()));
+            sp.GetService<IActionOriginProvider>(),
+            sp.GetService<ILogger<ProposeActionTool>>()));
 
         // 链外第二格：动作编排。与填单工具共用同一个 ActionRunService 实例——
         // 编排的每一步就是一次完整的动作闸链，不另起判定、审批、幂等或审计。

@@ -155,11 +155,18 @@ public sealed class AgentHub : Hub
         var answer = new StringBuilder();
         ConversationRecord? conversation = null;
         HarnessRunResult? run = null;
+        // 收尾日志的状态兜底：正常路径取 run.Status，取消与异常这两条路径 run 可能为 null。
+        string? finalStatus = null;
 
         // 本次作答真正用到的证据：检索工具执行时自己交进来，Hub 不解析工具返回、
         // 也不认识工具名字——「哪个工具是检索工具」这件事只存在于工具自己那里。
         // 作用域随本次 run 建立与释放，并发请求之间不串。
         using var knowledgeEvidence = _knowledgeEvidence.Begin();
+
+        // 日志作用域不写成 using var：它必须活到 finally 里的「输入收尾」之后。
+        // 写成 using var 的话，异常路径上块内 finally 先 dispose、外层 finally 后执行，
+        // 收尾那条日志恰好丢掉会话与消息标识——最需要它的一条反而没有。
+        IDisposable? logScope = null;
 
         try
         {
@@ -185,6 +192,18 @@ public sealed class AgentHub : Hub
             // IActionOriginProvider 因而永远拿得到「这是哪一次输入」。
             using var subjectScope = _subjectScope.Begin(
                 Context.User?.Identity?.Name, conversation.Id, request.ClientMessageId);
+
+            // 日志作用域与身份作用域同时建立、同时释放：这一段里发生的所有日志
+            // （检索、工具、动作闸、落库）都带上「哪一次输入」。
+            // 没有它，日志只能按时间顺序读——排障时第一个问题恰恰是「这一句话到底发生了什么」。
+            // 只放标识与计数，不放正文：日志不是第二份对话记录，正文已经在消息表里。
+            logScope = _logger.BeginScope(new Dictionary<string, object>
+            {
+                ["conversationId"] = conversation.Id,
+                ["clientMessageId"] = request.ClientMessageId,
+                ["userId"] = userId,
+            });
+            _logger.LogInformation("输入开始 chars={Chars}", request.Text.Length);
 
         // conversationId 同时就是 harness 的 sessionId：一个会话一份跨 run 记忆。
             // 消息正文另存对话表，专供界面恢复（会话快照是模型记忆，两者职责不同，不重复读）。
@@ -247,6 +266,7 @@ public sealed class AgentHub : Hub
         }
         catch (OperationCanceledException)
         {
+            finalStatus = AgentRunStatus.Cancelled;
             // 取消时 harness 的 Failed 事件常常送不进来（读端 token 已取消，await foreach 直接抛），
             // 所以终态要在这里补发一次，否则界面上的轨迹条永远停在「运行中」。
             // 这里刻意用 None：token 已经取消，带它发只会再抛一次，终态就永远送不出去。
@@ -256,12 +276,28 @@ public sealed class AgentHub : Hub
         }
         catch (Exception ex)
         {
+            finalStatus = AgentRunStatus.Failed;
             await SaveAnswerAsync(conversation?.Id, answer, run?.RunId);
             _logger.LogError(ex, "生成失败");
             await sink.ErrorAsync(ex.Message, CancellationToken.None);
         }
         finally
         {
+            // 一条收尾，三路合一：正常 / 取消 / 异常都在这里落一行。
+            // 分开三处各记一条，迟早有一处忘了改——然后日志里那次输入就没有结尾。
+            // 这里也不记正文，只记长度与计数：正文的权威来源是消息表与 run 轨迹。
+            _logger.LogInformation(
+                "输入收尾 run={RunId} status={Status} code={Code} iterations={Iterations} " +
+                "latencyMs={LatencyMs} steps={Steps} answerChars={AnswerChars}",
+                run?.RunId,
+                finalStatus ?? run?.Status ?? "unknown",
+                run?.Code,
+                run?.Iterations,
+                run?.LatencyMs,
+                run?.Steps.Count,
+                answer.Length);
+
+            logScope?.Dispose();
             Generations.TryRemove(Context.ConnectionId, out _);
         }
     }

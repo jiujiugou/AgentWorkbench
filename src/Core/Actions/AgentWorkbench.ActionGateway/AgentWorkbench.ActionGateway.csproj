@@ -13,4 +13,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Ports\AgentWorkbench.Ports.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- 只引抽象：日志是观测，不参与判定，也不改变「换域 diff 为空」。 -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
+  </ItemGroup>
 </Project>

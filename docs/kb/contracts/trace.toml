@@ -3,7 +3,8 @@
 # 本文件只登记「这一格必须成立的承诺」。记录形状、字段清单、表结构在
 # documents/trace.toml 用 source 证据对着源码，不在这里抄。
 #
-# 五条的共同点：它们都在问「出事那一刻，能不能只靠这条记录把过程重建出来」。
+# 前五条的共同点：它们都在问「出事那一刻，能不能只靠这条记录把过程重建出来」。
+# 第六条管的是记录之外的另一半：日志里该有什么、不该有什么。
 
 [[contract]]
 id = "TRACE-ONEWRITE-001"
@@ -104,3 +105,17 @@ path = "tests/AgentWorkbench.UnitTests/Core/Engineering/Observability/轨迹与�
 cases = ["内核只依赖写口_不在决策路径上读轨迹", "观测内核只引Shared_不拖存储与领域进编译期"]
 strength = "两条都是结构断言：依赖方向 + 决策路径不读。守得住「有没有引 reader」，守不住「引用后有没有真读」"
 mutation = "把 Harness 的构造依赖从 IExecutionTraceWriter 换成 IExecutionTraceStore → 第一条红"
+
+[[contract]]
+id = "TRACE-LOG-001"
+section = "1.2"
+document = "docs/core/轨迹与观测.md"
+statement = "日志只记过程与标识，不重复记录里已有的参数与结果；入口级拒绝（发生在任何落痕之前）必须留下日志痕迹"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
+impl_symbols = ["LogEntryRejection"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Logging/EntryRejectionLogTests.cs"
+cases = ["L1_没有域认领动作键时留一条入口拒绝日志", "L2_填单工具缺身份时留一条日志且不落审计", "L3_进了闸的拒绝不再写日志", "L4_日志里不出现参数正文"]
+strength = "捕获式 ILogger：入口拒绝恰好一条 Warning 且含归因码与 requestId；闸内拒绝断言日志为空（证明不重复写）；参数正文出现在日志文本里即红"
+mutation = "删掉 ResolveOnce 的 LogEntryRejection → L1/L4 红；填单工具去掉 Reject(...) → L2 红；在 GateAsync 拒绝路径补日志 → L3 红；日志模板带上参数 → L4 红（四条均实测 2026-12-05）"

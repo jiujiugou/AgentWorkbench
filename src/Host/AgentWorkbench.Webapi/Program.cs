@@ -23,11 +23,27 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// 日志分两层：控制台给人当场看，文件给事后查。两处用同一个模板，
+// **必须带 {Properties:j}**：业务字段（conversationId / clientMessageId / requestId）
+// 是通过 BeginScope 推上去的，模板里不渲染 Properties 就等于白推——
+// 日志看起来「有」，grep 一次输入却什么都串不起来。
+//
+// flushToDiskInterval 与 retainedFileCountLimit 是两件不同的事：
+// 前者决定崩溃时最后几秒的日志还在不在（默认缓冲会丢），后者决定磁盘会不会无限涨。
+const string logTemplate =
+    "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}";
+
 builder.Host.UseSerilog((context, config) => config
     .ReadFrom.Configuration(context.Configuration)
     .Enrich.FromLogContext()
-    .WriteTo.Console()
-    .WriteTo.File("logs/agentworkbench-.log", rollingInterval: RollingInterval.Day));
+    .Enrich.WithProperty("Application", "AgentWorkbench.Webapi")
+    .WriteTo.Console(outputTemplate: logTemplate)
+    .WriteTo.File(
+        "logs/agentworkbench-.log",
+        rollingInterval: RollingInterval.Day,
+        retainedFileCountLimit: 14,
+        flushToDiskInterval: TimeSpan.FromSeconds(1),
+        outputTemplate: logTemplate));
 
 // 上传体积上限
 const long maxUploadBytes = 64L * 1024 * 1024;
@@ -177,6 +193,21 @@ app.MapFallback(async context =>
     context.Response.ContentType = "text/html; charset=utf-8";
     await context.Response.SendFileAsync(indexPath);
 }).AllowAnonymous();
+
+// 启动摘要：出事时第一个要确认的是「跑的是哪份配置」，而不是先翻代码。
+// 这里只打「会影响行为」的几项：库在哪、用哪个动作域、写开关是否打开、迭代上限。
+// 不打印任何密钥与连接串原文（ApiKey 只报「有没有配」）。
+app.Services.GetRequiredService<ILoggerFactory>()
+    .CreateLogger("Startup")
+    .LogInformation(
+        "启动 environment={Environment} db={DbPath} actionSet={ActionSet} giteaWrites={GiteaWrites} " +
+        "maxIterations={MaxIterations} llmConfigured={LlmConfigured}",
+        app.Environment.EnvironmentName,
+        builder.Configuration["Storage:DbPath"],
+        builder.Configuration["Actions:ActionSet"],
+        builder.Configuration["Gitea:AllowWrites"] ?? "false",
+        builder.Configuration["Harness:ExecutionControl:MaxIterations"] ?? "默认",
+        !string.IsNullOrWhiteSpace(builder.Configuration["Provider:ApiKey"]));
 
 app.Run();
 

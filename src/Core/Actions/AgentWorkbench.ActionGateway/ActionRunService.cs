@@ -2,6 +2,7 @@ namespace AgentWorkbench.ActionGateway;
 
 using System.Linq;
 using AgentWorkbench.Ports;
+using Microsoft.Extensions.Logging;
 
 /// <summary>
 /// 一次动作 run 的编排（M1 设计 §2.2 六步 / §2.4 状态机 / §6 幂等与审计）。
@@ -29,19 +30,27 @@ public sealed class ActionRunService : IActionRunAdmin
     private readonly IActionRunStore _store;
     private readonly IAuditQuery? _audit;
     private readonly IPolicyBasisGate? _policyGate;
+    private readonly ILogger<ActionRunService>? _logger;
 
+    /// <param name="logger">
+    /// 可选：只用来记<b>不进审计</b>的那两类拒绝（动作键解析不到、规格缺失）。
+    /// 它们发生在任何闸与任何落痕之前，库里没有对应行——日志是唯一痕迹。
+    /// 进了闸的拒绝一律不在这里重复记：审计表已经有 stage/outcome/code，再写一份日志只是两份会漂的真相。
+    /// </param>
     public ActionRunService(
         IActionSetResolver resolver,
         ITraceSink trace,
         IActionRunStore store,
         IAuditQuery? audit = null,
-        IPolicyBasisGate? policyGate = null)
+        IPolicyBasisGate? policyGate = null,
+        ILogger<ActionRunService>? logger = null)
     {
         _resolver = resolver;
         _trace = trace;
         _store = store;
         _audit = audit;
         _policyGate = policyGate;
+        _logger = logger;
     }
 
     /// <summary>
@@ -208,7 +217,11 @@ public sealed class ActionRunService : IActionRunAdmin
     {
         var set = _resolver.Resolve(request.ActionKey);
         if (set is null)
+        {
+            // 扫尾拿不到域时不能猜一个默认域去查——那是在问另一家的单号。拒绝并留痕。
+            LogEntryRejection(request, ActionRejectionCodes.UnknownAction);
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.UnknownAction);
+        }
 
         return await set.Executor.ExecuteAsync(set.QuerySpec, request, ct);
     }
@@ -258,10 +271,30 @@ public sealed class ActionRunService : IActionRunAdmin
     private (IActionSet? Set, ActionResult? Rejected) ResolveOnce(ActionRequest request)
     {
         var set = _resolver.Resolve(request.ActionKey);
-        return set is null
-            ? (null, ActionResults.Reject(request.RequestId, ActionRejectionCodes.UnknownAction))
-            : (set, null);
+        if (set is not null)
+            return (set, null);
+
+        LogEntryRejection(request, ActionRejectionCodes.UnknownAction);
+        return (null, ActionResults.Reject(request.RequestId, ActionRejectionCodes.UnknownAction));
     }
+
+    /// <summary>
+    /// 入口级拒绝：没有任何域声明过这个动作键。它发生在任何闸之前——网关根本没被调用，
+    /// 库里没有审计行，日志是唯一痕迹。没有它，「模型说它提交了、系统里却没有单子」
+    /// 只能靠猜。
+    /// <para>
+    /// 只记标识与归因码，不记参数正文：进了闸的动作，参数会原样落进审计表；在日志里再写一份，
+    /// 就是两份会各自漂移的真相，而且日志不是数据库，按内容检索本来就不该是它的用法。
+    /// </para>
+    /// <para>
+    /// 规格缺失（spec_not_found）不在这里记：那个判断在网关内部，已经落了一条
+    /// <c>stage=schema / outcome=deny</c> 的审计。同一件事两个来源，改一处忘一处就会对不上。
+    /// </para>
+    /// </summary>
+    private void LogEntryRejection(ActionRequest request, string code)
+        => _logger?.LogWarning(
+            "动作入口拒绝 code={Code} request={RequestId} actionKey={ActionKey} subject={Subject}",
+            code, request.RequestId, request.ActionKey, request.Subject);
 
     /// <summary>
     /// 幂等回放 + 五道校验。返回 <paramref name="weakAllowedByHuman"/> 时制度闸的 weak 由在场人定夺

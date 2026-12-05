@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Text.Json;
 using AgentWorkbench.Ports;
+using Microsoft.Extensions.Logging;
 
 namespace AgentWorkbench.Tools.Builtin;
 
@@ -34,7 +35,13 @@ public sealed class ProposeActionTool : IAgentToolProvider
     private readonly IActionSubjectProvider _subjects;
     private readonly IActionRunSubmitter _runService;
     private readonly IActionOriginProvider? _origin;
+    private readonly ILogger<ProposeActionTool>? _logger;
 
+    /// <param name="logger">
+    /// 可选：只用来记<b>不进网关、因而不落审计</b>的拒绝（缺身份、动作键为空、参数不是 JSON 对象）。
+    /// 这几种情况下系统里没有单子、也没有审计行——「模型说它填了单」与「系统里什么都没有」
+    /// 这对矛盾只有日志能解释。
+    /// </param>
     /// <param name="origin">
     /// 调用来源（会话 + 本次输入的客户端消息标识）。缺失时请求号退化为一次性 ID，
     /// 行为与引入去重之前一致；绝不因此放行多个请求共用一个号。
@@ -45,12 +52,14 @@ public sealed class ProposeActionTool : IAgentToolProvider
         IActionSetResolver resolver,
         IActionSubjectProvider subjects,
         IActionRunSubmitter runService,
-        IActionOriginProvider? origin = null)
+        IActionOriginProvider? origin = null,
+        ILogger<ProposeActionTool>? logger = null)
     {
         _resolver = resolver;
         _subjects = subjects;
         _runService = runService;
         _origin = origin;
+        _logger = logger;
     }
 
     /// <summary>单域便捷构造：等价于只装配一个域时的清单。供既有单域调用方与测试使用。</summary>
@@ -58,8 +67,9 @@ public sealed class ProposeActionTool : IAgentToolProvider
         IActionSet actionSet,
         IActionSubjectProvider subjects,
         IActionRunSubmitter runService,
-        IActionOriginProvider? origin = null)
-        : this(new SingleActionSetResolver(actionSet), subjects, runService, origin)
+        IActionOriginProvider? origin = null,
+        ILogger<ProposeActionTool>? logger = null)
+        : this(new SingleActionSetResolver(actionSet), subjects, runService, origin, logger)
     {
     }
 
@@ -88,10 +98,16 @@ public sealed class ProposeActionTool : IAgentToolProvider
     {
         var subject = _subjects.CurrentSubject;
         if (string.IsNullOrWhiteSpace(subject))
+        {
+            Reject(SubjectUnavailable, actionKey);
             return Reply("rejected", string.Empty, SubjectUnavailable);
+        }
 
         if (string.IsNullOrWhiteSpace(actionKey))
+        {
+            Reject(ActionKeyRequired, actionKey);
             return Reply("rejected", string.Empty, ActionKeyRequired);
+        }
 
         JsonElement arguments;
         try
@@ -99,11 +115,15 @@ public sealed class ProposeActionTool : IAgentToolProvider
             using var document = JsonDocument.Parse(
                 string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                Reject(InvalidArgumentsJson, actionKey);
                 return Reply("rejected", string.Empty, InvalidArgumentsJson);
+            }
             arguments = document.RootElement.Clone();
         }
         catch (JsonException)
         {
+            Reject(InvalidArgumentsJson, actionKey);
             return Reply("rejected", string.Empty, InvalidArgumentsJson);
         }
 
@@ -126,6 +146,16 @@ public sealed class ProposeActionTool : IAgentToolProvider
         };
         return Reply(status, requestId, result.Code);
     }
+
+    /// <summary>
+    /// 入口拒绝留痕。这些分支在网关之前返回，既不建单也不落审计——
+    /// 日志是唯一能解释「模型说它提交了、系统里为什么没有」的地方。
+    /// 只记归因码与动作键，不记参数正文（参数只有在真进网关后才会进审计表）。
+    /// </summary>
+    private void Reject(string code, string? actionKey)
+        => _logger?.LogWarning(
+            "填单被拒 code={Code} actionKey={ActionKey} conversation={ConversationId} message={ClientMessageId}",
+            code, actionKey, _origin?.ConversationId, _origin?.ClientMessageId);
 
     private static string BuildDescription(IReadOnlyList<ActionSpec> specs)
     {
