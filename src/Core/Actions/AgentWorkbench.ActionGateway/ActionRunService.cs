@@ -195,6 +195,24 @@ public sealed class ActionRunService : IActionRunAdmin
         return await ExecuteAsync(set, spec, request, approver, ct);
     }
 
+    /// <summary>
+    /// 只查证，不执行。供崩溃扫尾使用：写动作已经发出去了，但不知道成没成，
+    /// 只能拿 <see cref="IActionSet.QuerySpec"/> 去问对方。
+    ///
+    /// <para>
+    /// 放在这里而不是让扫尾自己调执行体，是为了守住「执行体只有动作闸一个出口」——
+    /// 否则「只有动作闸能碰外部系统」这句话就不再成立。
+    /// </para>
+    /// </summary>
+    public async ValueTask<ActionResult> VerifyOnlyAsync(ActionRequest request, CancellationToken ct)
+    {
+        var set = _resolver.Resolve(request.ActionKey);
+        if (set is null)
+            return ActionResults.Reject(request.RequestId, ActionRejectionCodes.UnknownAction);
+
+        return await set.Executor.ExecuteAsync(set.QuerySpec, request, ct);
+    }
+
     /// <summary>人工拒绝：零外部调用直接进终态。</summary>
     public async ValueTask<ActionResult?> RejectAsync(string requestId, string reason, CancellationToken ct)
     {
@@ -281,6 +299,21 @@ public sealed class ActionRunService : IActionRunAdmin
             return existing ?? ActionResults.Reject(request.RequestId, ActionRejectionCodes.DuplicateClaim);
         }
 
+        // 执行前留一条 executing 记录：这一单从此刻起「可能已经发出去了」。
+        // 进程在之后任何一步崩溃，扫尾（RunRecoveryService）都能靠它发现并按业务键查证——
+        // 没有这条记录，「超时只查证不重放」的规则就缺触发者。
+        //
+        // 顺序铁律：领取 → 写 executing → 执行 → 写结果 → 清 executing。
+        // 先写结果再清记录：结果已落但记录未清是可恢复的（扫尾见到终态直接清）；
+        // 反过来先清记录再写结果，中间崩溃就丢了「这一单到底成没成」的唯一线索。
+        await _store.SuspendAsync(
+            request.RequestId,
+            ActionRunStates.Executing,
+            PendingRequestCodec.Encode(request),
+            ct);
+
+        // 执行体抛异常时 checkpoint 故意保留：异常只说明「不知道成没成」，不是「没做」。
+        // 扫尾会拿它去查证，绝不重放写动作。
         var result = await set.Executor.ExecuteAsync(spec, request, ct);
 
         // 超时 / 状态未知 → 只查证，不重放。写动作永远不在这里被调用第二次。
@@ -301,6 +334,10 @@ public sealed class ActionRunService : IActionRunAdmin
 
         await WriteAsync(request, AuditStages.Execute, result.Status, result.Code, approver, result.ExternalId, ct);
         await _store.SaveResultAsync(result, ct);
+
+        // 终态已落库，才清执行中记录。走到这里说明这一单已经有结论了。
+        // 清不掉（例如进程恰好死在这一行）也不丢结论：扫尾见到 executing + 既有终态会直接清。
+        await _store.ResumeAsync(request.RequestId, ct);
         return result;
     }
 

@@ -112,6 +112,12 @@ public sealed class CountingExecutor : IActionExecutor
     public ActionResult? WriteResultOverride { get; set; }
     public ActionResult? QueryResultOverride { get; set; }
 
+    /// <summary>写分支抛出它：模拟「动作已发出、响应没回来、进程死了」的崩溃现场。</summary>
+    public Exception? WriteException { get; set; }
+
+    /// <summary>查证分支抛出它：模拟扫尾时对方不可达，不能据此断言「没做」。</summary>
+    public Exception? QueryException { get; set; }
+
     private static ActionResult Success(string requestId)
         => new(requestId, ActionStatuses.Succeeded, "completed", "EXT-0001", null,
             JsonSerializer.SerializeToElement(new { ok = true }));
@@ -123,9 +129,13 @@ public sealed class CountingExecutor : IActionExecutor
         if (spec.Primitive == ActionPrimitives.Query)
         {
             QueryCallCount++;
+            if (QueryException is not null)
+                throw QueryException;
             return ValueTask.FromResult(QueryResultOverride ?? Success(request.RequestId));
         }
         WriteCallCount++;
+        if (WriteException is not null)
+            throw WriteException;
         return ValueTask.FromResult(WriteResultOverride ?? Success(request.RequestId));
     }
 }

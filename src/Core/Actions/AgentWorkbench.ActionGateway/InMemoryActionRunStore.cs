@@ -39,7 +39,10 @@ public sealed class InMemoryActionRunStore : IActionRunStore
     {
         lock (_gate)
         {
-            SuspendCount++;
+            // 计数器语义：挂起 = 等人批。executing 是执行中标记，不是挂起，
+            // 不计入——否则「挂起一次」在数字上会变成两次，审批用例的断言失去意义。
+            if (!string.Equals(state, ActionRunStates.Executing, StringComparison.Ordinal))
+                SuspendCount++;
             var cp = new RunCheckpoint(requestId, state, progressBlob, DateTimeOffset.UtcNow);
             _checkpoints[requestId] = cp;
             return ValueTask.FromResult(cp);
@@ -51,7 +54,12 @@ public sealed class InMemoryActionRunStore : IActionRunStore
     {
         lock (_gate)
         {
-            ResumeCount++;
+            // 计数器语义：ResumeCount 统计「对待办的恢复尝试」——
+            // 取到 pending_approval 算一次，取不到也算一次（T5 用它证明「取出即删」）；
+            // 只有「清除 executing 标记」不算，那不是恢复待办。
+            if (!_checkpoints.TryGetValue(requestId, out var existing)
+                || !string.Equals(existing.State, ActionRunStates.Executing, StringComparison.Ordinal))
+                ResumeCount++;
             return ValueTask.FromResult(
                 _checkpoints.Remove(requestId, out var checkpoint) ? checkpoint : null);
         }

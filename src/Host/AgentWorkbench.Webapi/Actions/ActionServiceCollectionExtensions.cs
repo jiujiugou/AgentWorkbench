@@ -116,6 +116,16 @@ public static class ActionServiceCollectionExtensions
         services.AddSingleton<IActionRunSubmitter>(sp => sp.GetRequiredService<ActionRunService>());
         services.AddSingleton<IActionRunAdmin>(sp => sp.GetRequiredService<ActionRunService>());
 
+        // 执行中记录的扫尾：崩溃后「只查证不重放」的触发者。
+        // 与 ActionRunService 共用同一个 IActionRunStore——它扫的正是执行前写下的那条记录。
+        // 没有这个 HostedService，规则就只是规则；有了它，「崩溃后没人查」这个洞才真正闭上。
+        services.AddSingleton<RunRecoveryService>(sp => new RunRecoveryService(
+            sp.GetRequiredService<IActionRunStore>(),
+            sp.GetRequiredService<ActionRunService>(),
+            sp.GetRequiredService<ITraceSink>(),
+            TimeProvider.System));
+        services.AddHostedService<RunRecoveryWorker>();
+
         // 方案第 4 步：一个「填单工具」。能力清单来自全部已装配域汇总，
         // 工具本身业务无关，装几个域就把几家的能力都写进描述。
         //

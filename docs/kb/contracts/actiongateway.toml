@@ -175,3 +175,17 @@ mutation = "把 GateAsync 的 `FromActionSet(set, _trace)` 改回 `FromActionSet
 [[contract.evidence]]
 kind = "gap"
 reason = "只有假件双域。两个真实外部系统同时装在同一个进程里跑通，尚未验证——现实约束是没有可用的第二套真实系统（ERPNext 试用站已过期，Gitea 单域已真连但无第二个真域配对）"
+
+[[contract]]
+id = "ACT-CRASH-RECOVERY-001"
+section = "2.5"
+document = "docs/core/动作闸.md"
+statement = "进程在执行中崩溃后，扫尾只查证不重放：查到就补 verified 终态，查不到标 unknown，查证本身失败则保留记录重试"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/RunRecoveryService.cs"
+impl_symbols = ["RecoverStaleAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RunRecoveryTests.cs"
+cases = ["R1_执行中崩溃后扫尾查证收口且不重放写动作", "R2_查证没有结论时标未知且不重放", "R7_查证本身失败时保留记录下次再试"]
+strength = "内存假件：写分支抛异常模拟崩溃现场，之后查证分别返回成功 / 失败 / 抛异常；计数直接证明写只发生一次、查证只发生一次"
+mutation = "把 VerifyOnlyAsync 换成执行写动作 → R1 的 WriteCallCount 变 2，红；删掉 ExecuteAsync 里写 executing 记录那段 → R1 扫不到记录，Scanned=0，红"
