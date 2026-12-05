@@ -45,7 +45,8 @@ public sealed class ExecutionFallbackTests
         public ValueTask<RunCheckpoint?> ResumeAsync(string requestId, CancellationToken ct)
             => ValueTask.FromResult<RunCheckpoint?>(null);
 
-        public ValueTask<bool> TryClaimIdempotencyAsync(string requestId, string? idempotencyKey, CancellationToken ct)
+        public ValueTask<bool> TryBeginExecutionAsync(
+            string requestId, string? idempotencyKey, string progressBlob, CancellationToken ct)
         {
             ClaimCalls++;
             return ValueTask.FromResult(false); // 去重表里已经有这一单

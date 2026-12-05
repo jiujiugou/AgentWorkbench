@@ -86,14 +86,84 @@ public sealed class SqliteActionStoreTests
     [Fact]
     public async Task S2_并发同请求号只有一次领取成功()
     {
-        // 负控：把 INSERT OR IGNORE 换成「先查再插」→ 高并发下本条会红。
+        // 负控：把 INSERT OR IGNORE 换成「先查再插」→ 高并发下本条会红；
+        //       把领取与留痕拆回两个事务 → 「executing 记录只有一条」的断言会红。
         var (connections, cleanup) = NewDatabase();
         try
         {
             var store = new SqliteActionRunStore(connections);
             var claims = await Task.WhenAll(Enumerable.Range(0, 8)
-                .Select(_ => store.TryClaimIdempotencyAsync("same-id", null, CancellationToken.None).AsTask()));
+                .Select(i => store
+                    .TryBeginExecutionAsync("same-id", null, $"{{\"n\":{i}}}", CancellationToken.None)
+                    .AsTask()));
             Assert.Equal(1, claims.Count(claimed => claimed));
+
+            // 领取成功的那个必须同时留下现场，且只留一条——这是「同生共死」的一半。
+            var executing = await store.ListCheckpointsAsync(ActionRunStates.Executing, CancellationToken.None);
+            var only = Assert.Single(executing);
+            Assert.Equal("same-id", only.RequestId);
+        }
+        finally { cleanup(); }
+    }
+
+    [Fact]
+    public async Task S9_写现场失败时领取一并回滚()
+    {
+        // 这条守的是「领取 + 留痕同一个事务」。分开写就会留下「已领取、无现场」：
+        // 去重表挡住重发（不会重复下单），但没人能查清这一单成没成，扫尾也扫不到。
+        //
+        // 负控：把 TryBeginExecutionAsync 拆回「先插幂等行、再单独插 checkpoint」→
+        //       下面的「幂等行必须为 0」变红，同一个请求号永久卡在已领取无终态。
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            var store = new SqliteActionRunStore(connections);
+
+            // 造「第二条语句必然失败」的现场：把 checkpoint 表拿掉，只留幂等表。
+            using (var connection = connections.Create())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "DROP TABLE action_checkpoints";
+                command.ExecuteNonQuery();
+            }
+
+            await Assert.ThrowsAnyAsync<Exception>(() => store
+                .TryBeginExecutionAsync("atomic-1", null, "{}", CancellationToken.None).AsTask());
+
+            using (var connection = connections.Create())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    "SELECT COUNT(*) FROM action_idempotency WHERE request_id = 'atomic-1'";
+                Assert.Equal(0L, Convert.ToInt64(command.ExecuteScalar()));
+            }
+
+            // 现场恢复后同一个请求号仍能正常领取：回滚没有把它烧成永久不可用。
+            _ = new SqliteActionRunStore(connections); // 构造时 Ensure 重建被删的表
+            Assert.True(await store.TryBeginExecutionAsync("atomic-1", null, "{}", CancellationToken.None));
+        }
+        finally { cleanup(); }
+    }
+
+    [Fact]
+    public async Task S10_重复领取不改动已有现场()
+    {
+        // 后来者被去重表挡住时，绝不能顺手把 executing 记录覆盖掉——
+        // 那条记录是扫尾查证的唯一线索，覆盖了就等于拿别人的参数去查这一单。
+        //
+        // 负控：在 inserted == 0 的分支里加一句写 checkpoint → 本条「现场仍是第一次的参数」变红。
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            var store = new SqliteActionRunStore(connections);
+            Assert.True(await store.TryBeginExecutionAsync(
+                "dup-1", null, "{\"first\":1}", CancellationToken.None));
+            Assert.False(await store.TryBeginExecutionAsync(
+                "dup-1", null, "{\"second\":2}", CancellationToken.None));
+
+            var executing = await store.ListCheckpointsAsync(ActionRunStates.Executing, CancellationToken.None);
+            var only = Assert.Single(executing);
+            Assert.Equal("{\"first\":1}", only.ProgressBlob);
         }
         finally { cleanup(); }
     }
@@ -172,7 +242,8 @@ public sealed class SqliteActionStoreTests
             // 其余并发拿到的是已落库的既有终态（当前语义不额外打 replayed 标记），
             // 关键是「只有一次外部副作用」。再用全新实例确认去重记录确实落了库、不是进程内状态。
             var afterRestart = new SqliteActionRunStore(connections);
-            Assert.False(await afterRestart.TryClaimIdempotencyAsync("race-1", null, CancellationToken.None));
+            Assert.False(await afterRestart.TryBeginExecutionAsync(
+                "race-1", null, "{}", CancellationToken.None));
         }
         finally { cleanup(); }
     }

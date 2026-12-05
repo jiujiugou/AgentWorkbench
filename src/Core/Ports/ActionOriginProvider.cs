@@ -4,7 +4,7 @@ namespace AgentWorkbench.Ports;
 /// 调用来源端口：底座侧唯一允许取「这一次输入属于哪一句话」的入口。
 ///
 /// 存在的理由只有一个——<b>幂等键需要一个稳定的父级</b>。
-/// 去重表（<c>IActionRunStore.TryClaimIdempotencyAsync</c>）按 requestId 判重，
+/// 去重表（<c>IActionRunStore.TryBeginExecutionAsync</c>）按 requestId 判重，
 /// 而 requestId 若在工具里随机生成，同一个包裹送两次就会得到两个新号码，
 /// 去重表永远命中不了。本端口提供派生 requestId 所需的两项输入，让「同一次输入」
 /// 无论被触发几次，都收敛到同一个键。

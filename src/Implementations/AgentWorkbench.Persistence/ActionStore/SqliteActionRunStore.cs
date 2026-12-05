@@ -99,17 +99,56 @@ public sealed class SqliteActionRunStore : IActionRunStore
         return ToCheckpoint(row);
     }
 
-    public async ValueTask<bool> TryClaimIdempotencyAsync(
-        string requestId, string? idempotencyKey, CancellationToken ct)
+    /// <summary>
+    /// 领取 + 写 executing 记录，<b>同一个事务</b>。
+    ///
+    /// <para>
+    /// 为什么必须是一个事务：这两条语句分开写，中间断掉就留下「已领取、无现场」——
+    /// 去重表挡住了重发（不会重复下单），但没有人能查清这一单成没成，扫尾也扫不到
+    /// （它按 <c>state=executing</c> 列记录）。取消令牌、请求快照编码失败、写库失败
+    /// 都会落进这个窗口，不必等到进程崩溃。
+    /// </para>
+    /// <para>
+    /// 取消发生在事务中途时，<c>using</c> 释放事务会回滚——领取一并撤销，
+    /// 调用方稍后重试还能正常领取。这正是「要么都成、要么都不成」的意思。
+    /// </para>
+    /// </summary>
+    public async ValueTask<bool> TryBeginExecutionAsync(
+        string requestId, string? idempotencyKey, string progressBlob, CancellationToken ct)
     {
         using var connection = _connections.Create();
+        using var transaction = connection.BeginTransaction();
+
         // 单条原子 INSERT：并发下第二次必然被主键挡住并返回 0，不存在「先查再插」的竞态窗口。
         var inserted = await connection.ExecuteAsync(new CommandDefinition(
             "INSERT OR IGNORE INTO action_idempotency(request_id, idempotency_key, claimed_at) " +
             "VALUES(@requestId, @idempotencyKey, @at)",
             new { requestId, idempotencyKey, at = Stamp(DateTimeOffset.UtcNow) },
+            transaction,
             cancellationToken: ct));
-        return inserted == 1;
+
+        if (inserted == 0)
+        {
+            // 已被领取：不碰现场（那一单的 executing 记录可能正被扫尾查证）。
+            transaction.Commit();
+            return false;
+        }
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            "INSERT OR REPLACE INTO action_checkpoints(request_id, state, progress_blob, at) " +
+            "VALUES(@requestId, @state, @progressBlob, @at)",
+            new
+            {
+                requestId,
+                state = ActionRunStates.Executing,
+                progressBlob,
+                at = Stamp(DateTimeOffset.UtcNow),
+            },
+            transaction,
+            cancellationToken: ct));
+
+        transaction.Commit();
+        return true;
     }
 
     public async ValueTask<ActionResult?> LoadResultAsync(string requestId, CancellationToken ct)

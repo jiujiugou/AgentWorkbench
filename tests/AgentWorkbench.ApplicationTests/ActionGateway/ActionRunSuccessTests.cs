@@ -53,9 +53,9 @@ public sealed class ActionRunSuccessTests
     [Fact]
     public async Task S3_同request_id只生成一张单()
     {
-        // 负控：把 InMemoryActionRunStore.TryClaimIdempotencyAsync 改成恒 true → 第三段会真执行，
+        // 负控：把 InMemoryActionRunStore.TryBeginExecutionAsync 改成恒 true → 第三段会真执行，
         //       SubmitCallCount 变 2，本条红。
-        // 说明：前两段验终态回放（LoadResultAsync），第三段专门验幂等领取（TryClaim），
+        // 说明：前两段验终态回放（LoadResultAsync），第三段专门验幂等领取（TryBeginExecution），
         //       否则 TryClaim 那条路径会被终态回放挡住、永远测不到（假绿，负控实证抓出）。
         var erp = new ErpActionSet();
         var (service, _, store) = TestHarness.Create(erp);

@@ -289,8 +289,11 @@ public sealed class 编排约束Tests
             _checkpoints.Remove(id);
             return ValueTask.FromResult(cp);
         }
-        public ValueTask<bool> TryClaimIdempotencyAsync(string id, string key, CancellationToken ct)
-            => ValueTask.FromResult(true);
+        public ValueTask<bool> TryBeginExecutionAsync(string id, string key, string blob, CancellationToken ct)
+        {
+            _checkpoints[id] = new RunCheckpoint(id, ActionRunStates.Executing, blob, DateTimeOffset.UtcNow);
+            return ValueTask.FromResult(true);
+        }
         public ValueTask SaveResultAsync(ActionResult result, CancellationToken ct)
         {
             _results[result.RequestId] = result;

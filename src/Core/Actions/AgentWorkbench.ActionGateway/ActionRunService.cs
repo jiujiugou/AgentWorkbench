@@ -292,25 +292,24 @@ public sealed class ActionRunService : IActionRunAdmin
         string? approver,
         CancellationToken ct)
     {
-        // 幂等领取：同 request_id 只允许一次副作用。
-        if (!await _store.TryClaimIdempotencyAsync(request.RequestId, request.IdempotencyKey, ct))
+        // 幂等领取 + 执行前留痕，必须是同一个事务（见 IActionRunStore.TryBeginExecutionAsync 注释）：
+        // 两件事分开写，中间断掉就留下「已领取、无现场」——去重表挡住重发，却没人能查清这一单成没成。
+        // 取消令牌在事务中途触发时整体回滚，领取一并撤销，稍后重试仍可正常领取。
+        //
+        // 顺序铁律：领取并留痕 → 执行 → 写结果 → 清记录。
+        // 先写结果再清记录：结果已落但记录未清是可恢复的（扫尾见到终态直接清）；
+        // 反过来先清记录再写结果，中间崩溃就丢了「这一单到底成没成」的唯一线索。
+        //
+        // 请求快照在实参位置先算：编码失败时还没领取，不会留下半截状态。
+        if (!await _store.TryBeginExecutionAsync(
+                request.RequestId,
+                request.IdempotencyKey,
+                PendingRequestCodec.Encode(request),
+                ct))
         {
             var existing = await _store.LoadResultAsync(request.RequestId, ct);
             return existing ?? ActionResults.Reject(request.RequestId, ActionRejectionCodes.DuplicateClaim);
         }
-
-        // 执行前留一条 executing 记录：这一单从此刻起「可能已经发出去了」。
-        // 进程在之后任何一步崩溃，扫尾（RunRecoveryService）都能靠它发现并按业务键查证——
-        // 没有这条记录，「超时只查证不重放」的规则就缺触发者。
-        //
-        // 顺序铁律：领取 → 写 executing → 执行 → 写结果 → 清 executing。
-        // 先写结果再清记录：结果已落但记录未清是可恢复的（扫尾见到终态直接清）；
-        // 反过来先清记录再写结果，中间崩溃就丢了「这一单到底成没成」的唯一线索。
-        await _store.SuspendAsync(
-            request.RequestId,
-            ActionRunStates.Executing,
-            PendingRequestCodec.Encode(request),
-            ct);
 
         // 执行体抛异常时 checkpoint 故意保留：异常只说明「不知道成没成」，不是「没做」。
         // 扫尾会拿它去查证，绝不重放写动作。

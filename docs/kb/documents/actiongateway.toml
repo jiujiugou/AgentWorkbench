@@ -29,7 +29,7 @@ symbols = ["FailClosedDefaults", "AnyActionSpecRegistry", "UnavailableTraceSink"
 [[documents.evidence]]
 type = "source"
 path = "src/Core/Actions/AgentWorkbench.ActionGateway/InMemoryActionRunStore.cs"
-symbols = ["TryClaimIdempotencyAsync", "SuspendAsync", "ResumeAsync"]
+symbols = ["TryBeginExecutionAsync", "SuspendAsync", "ResumeAsync"]
 
 [[documents.evidence]]
 type = "source"

@@ -39,7 +39,7 @@ public interface IApprovalGate
 
 /// <summary>
 /// run 状态与幂等存储（底座侧）。Suspend / Resume 只处理执行进度；
-/// TryClaimIdempotencyAsync 保证同一 request_id 只领取一次副作用，去重表在底座不在动作域。
+/// TryBeginExecutionAsync 保证同一 request_id 只领取一次副作用，去重表在底座不在动作域。
 /// </summary>
 public interface IActionRunStore
 {
@@ -55,7 +55,20 @@ public interface IActionRunStore
     /// 已被取走时返回 <c>null</c>，调用方应回 <c>not_pending</c> 而不是再执行一次。
     /// </summary>
     ValueTask<RunCheckpoint?> ResumeAsync(string requestId, CancellationToken ct);
-    ValueTask<bool> TryClaimIdempotencyAsync(string requestId, string? idempotencyKey, CancellationToken ct);
+
+    /// <summary>
+    /// 领取并进入执行态：<b>原子地</b>占住请求号 + 留下可查证的现场（<c>executing</c> 记录，含请求快照）。
+    ///
+    /// <para>
+    /// 两件事必须同生共死。只占号不留现场，一旦崩溃、超时取消或写库失败，这一单就永久停在
+    /// 「已领取、无终态」：重发被去重表挡住并回报一个语义错误的「重复领取」，扫尾也找不到它
+    /// （扫尾按 <c>executing</c> 列记录）。分开写就有这个窗口，合成一个事务才没有。
+    /// </para>
+    /// <para>返回 <c>false</c> 表示请求号已被领取过，调用方应回退查既有终态，不得再执行一次。</para>
+    /// </summary>
+    ValueTask<bool> TryBeginExecutionAsync(
+        string requestId, string? idempotencyKey, string progressBlob, CancellationToken ct);
+
     ValueTask<ActionResult?> LoadResultAsync(string requestId, CancellationToken ct);
     ValueTask SaveResultAsync(ActionResult result, CancellationToken ct);
 }

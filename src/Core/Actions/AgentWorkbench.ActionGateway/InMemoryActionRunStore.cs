@@ -65,12 +65,20 @@ public sealed class InMemoryActionRunStore : IActionRunStore
         }
     }
 
-    public ValueTask<bool> TryClaimIdempotencyAsync(string requestId, string? idempotencyKey, CancellationToken ct)
+    public ValueTask<bool> TryBeginExecutionAsync(
+        string requestId, string? idempotencyKey, string progressBlob, CancellationToken ct)
     {
         lock (_gate)
         {
             ClaimAttempts++;
-            return ValueTask.FromResult(_claims.Add(requestId));
+            // 占号与留痕在同一把锁里完成：中途不存在「已领取但没有现场」的状态。
+            if (!_claims.Add(requestId))
+                return ValueTask.FromResult(false);
+
+            // 直接写，不走 SuspendAsync：executing 不是「挂起等人批」，不该计进 SuspendCount。
+            _checkpoints[requestId] = new RunCheckpoint(
+                requestId, ActionRunStates.Executing, progressBlob, DateTimeOffset.UtcNow);
+            return ValueTask.FromResult(true);
         }
     }
 

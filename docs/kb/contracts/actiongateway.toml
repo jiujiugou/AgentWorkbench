@@ -89,9 +89,9 @@ mutation = "把 ApproveAsync 里的 GateAsync 复查整段删掉，恢复成「�
 id = "ACT-IDEMPOTENT-001"
 section = "2.4"
 document = "docs/core/动作闸.md"
-statement = "同一派生请求号只领取一次副作用，并发与进程重启后均成立"
+statement = "同一派生请求号只领取一次副作用，且领取与 executing 留痕同一事务：要么都成、要么都不成"
 impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/InMemoryActionRunStore.cs"
-impl_symbols = ["TryClaimIdempotencyAsync"]
+impl_symbols = ["TryBeginExecutionAsync"]
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionRunSuccessTests.cs"
@@ -101,9 +101,9 @@ mutation = "把领取改成恒 true → 第三段真执行，外部单据数变 
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
-cases = ["S2_并发同请求号只有一次领取成功", "S6_并发提交同一请求号只产生一次外部副作用"]
-strength = "真 SQLite 临时库：并发八次只一次领取成功，重启后仍挡住"
-mutation = "把原子的 INSERT OR IGNORE 换成先查再插 → 并发用例变红"
+cases = ["S2_并发同请求号只有一次领取成功", "S6_并发提交同一请求号只产生一次外部副作用", "S9_写现场失败时领取一并回滚", "S10_重复领取不改动已有现场"]
+strength = "真 SQLite 临时库：并发八次只一次领取成功且只留一条 executing；删掉 checkpoint 表逼第二条语句失败，断言幂等行一并回滚、恢复后同号仍可领取；后来者被挡住时不得覆盖现场"
+mutation = "把原子的 INSERT OR IGNORE 换成先查再插 → S2 红；把事务提前提交、两条语句分开写 → S9 的「幂等行必须为 0」变红（实测 2026-12-05）；在 inserted==0 分支里顺手写 checkpoint → S10 的「现场仍是第一次参数」变红（实测 2026-12-05）"
 
 [[contract]]
 id = "ACT-REQUESTID-001"
@@ -188,4 +188,4 @@ kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RunRecoveryTests.cs"
 cases = ["R1_执行中崩溃后扫尾查证收口且不重放写动作", "R2_查证没有结论时标未知且不重放", "R7_查证本身失败时保留记录下次再试"]
 strength = "内存假件：写分支抛异常模拟崩溃现场，之后查证分别返回成功 / 失败 / 抛异常；计数直接证明写只发生一次、查证只发生一次"
-mutation = "把 VerifyOnlyAsync 换成执行写动作 → R1 的 WriteCallCount 变 2，红；删掉 ExecuteAsync 里写 executing 记录那段 → R1 扫不到记录，Scanned=0，红"
+mutation = "把 VerifyOnlyAsync 换成执行写动作 → R1 的 WriteCallCount 变 2，红；把 ExecuteAsync 的 TryBeginExecutionAsync 换成「只领取、不写 executing」→ R1 扫不到记录，Scanned=0，红"
