@@ -1,0 +1,19 @@
+# 身份轴的第二层：认证之后，谁能做哪个写操作。
+#
+# 这一层此前只靠"记得写"——SettingsController 管的是全部署共用的模型供应商与
+# API 密钥，写端点没有任何角色限制。门禁的作用不是让代码好看，是让"忘了决定"
+# 变成红灯：新增写端点若不加角色，就必须改白名单，而改白名单会被看见。
+
+[[contract]]
+id = "IDENTITY-WRITE-ROLE-001"
+section = "角色边界"
+document = "docs/运行形态与边界.md"
+statement = "对外写操作必须显式回答「谁可以做」：带 Roles 的授权、显式匿名、或在白名单里并写明理由；白名单陈旧条目同样报错"
+impl_path = "src/Host/AgentWorkbench.Webapi/Api/SettingsController.cs"
+impl_symbols = ["SettingsController"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
+cases = ["写端点必须显式声明角色"]
+strength = "扫 Api/ 源码：每个 [HttpPost/Put/Patch/Delete] 检查类级或方法级 [Authorize(Roles=...)]、方法级 [AllowAnonymous]、或白名单；同时断言扫到的写端点数 > 0（防空扫恒真）与白名单无陈旧条目"
+mutation = "去掉 SettingsController 类级 [Authorize(Roles=...)] → 红并点名 7 个写端点；降成裸 [Authorize] → 同样红（证明查的是 Roles 不是 Authorize）；白名单塞一个不存在的方法 → 陈旧条目断言红（三条均实测 2026-12-06）"

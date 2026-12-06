@@ -5,6 +5,7 @@ using AgentWorkbench.Runtime.Model;
 using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Webapi.Shared;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -20,8 +21,14 @@ public sealed record ModelAddRequest(string? Model, string? DisplayName);
 /// <summary>拉取模型列表请求（用于保存前用临时凭据探测）。</summary>
 public sealed record FetchModelsRequest(string? BaseUrl, string? ApiKey);
 
+/// <remarks>
+/// 类级限 <c>owner,admin</c>：这一页管的是<b>全部署共用</b>的模型供应商与 API 密钥。
+/// 普通成员能读模型名没有意义，能改就是事故——一次误删供应商，全公司对话立刻不可用。
+/// 这与 <c>MembersController</c> 同级：成员管理与部署配置是同一类权限。
+/// </remarks>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize(Roles = "owner,admin")]
 public sealed class SettingsController : ControllerBase
 {
     private readonly IProviderRepository _providers;

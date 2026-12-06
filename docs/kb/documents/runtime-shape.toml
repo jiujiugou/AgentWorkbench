@@ -1,0 +1,35 @@
+# 运行形态与边界（身份 / 进程 / 持久化 / 隔离 四轴）
+# 字段含义见 docs/TOML模板.md。
+
+[[documents]]
+path = "docs/运行形态与边界.md"
+watch = [
+  "src/Host/AgentWorkbench.Webapi/Api/**",
+  "src/Host/AgentWorkbench.Webapi/Identity/**",
+  "src/Core/Runtime/AgentWorkbench.Runtime.Session/**",
+  "src/Core/Actions/AgentWorkbench.ActionGateway/RunRecoveryService.cs",
+]
+
+# ── 身份轴：认证之后还有角色这一层
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Api/SettingsController.cs"
+symbols = ["SettingsController"]
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Identity/IdentitySeeder.cs"
+symbols = ["IdentitySeeder", "Roles"]
+
+# ── 进程轴：三样绑在进程内的东西
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Session/SessionRunGate.cs"
+symbols = ["SessionRunGate", "TryAcquireAsync"]
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Api/AgentHub.cs"
+symbols = ["Generations"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Actions/AgentWorkbench.ActionGateway/RunRecoveryService.cs"
+symbols = ["RunRecoveryService"]

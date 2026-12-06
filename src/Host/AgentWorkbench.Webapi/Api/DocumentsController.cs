@@ -6,6 +6,7 @@ using AgentWorkbench.Shared;
 using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Webapi.Shared;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -41,6 +42,7 @@ public sealed class DocumentsController : ControllerBase
 
     [HttpPost]
     [RequestSizeLimit(64L * 1024 * 1024)]
+    [Authorize(Roles = "owner,admin")]
     public async Task<IActionResult> Upload(IFormFile file, CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
@@ -144,6 +146,7 @@ public sealed class DocumentsController : ControllerBase
     }
 
     [HttpPost("{id}/reparse")]
+    [Authorize(Roles = "owner,admin")]
     public async Task<IActionResult> Reparse(string id, CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
@@ -161,6 +164,7 @@ public sealed class DocumentsController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Roles = "owner,admin")]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
