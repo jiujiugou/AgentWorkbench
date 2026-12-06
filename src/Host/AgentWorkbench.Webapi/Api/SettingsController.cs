@@ -4,12 +4,12 @@ using AgentWorkbench.Domain;
 using AgentWorkbench.Runtime.Model;
 using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Persistence;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace AgentWorkbench.Webapi.Provider;
+namespace AgentWorkbench.Webapi.Api;
 
 /// <summary>供应商新增/编辑请求（PUT 时 ApiKey 留空表示保持不变）。</summary>
 public sealed record ProviderUpsertRequest(string? Name, string? BaseUrl, string? ApiKey);

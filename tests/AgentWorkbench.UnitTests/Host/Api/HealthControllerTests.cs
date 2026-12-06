@@ -1,12 +1,12 @@
 using System.Reflection;
 using AgentWorkbench.Runtime.Harness;
-using AgentWorkbench.Webapi.Ops;
+using AgentWorkbench.Webapi.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Xunit;
 
-namespace AgentWorkbench.UnitTests.Host.Ops;
+namespace AgentWorkbench.UnitTests.Host.Api;
 
 /// <summary>
 /// <see cref="HealthController"/> 的单元测试：被测单元是「探活返回什么」。

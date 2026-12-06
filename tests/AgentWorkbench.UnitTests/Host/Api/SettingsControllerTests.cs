@@ -2,7 +2,7 @@ using AgentWorkbench.Domain;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Runtime.Model;
 using AgentWorkbench.Shared.Options;
-using AgentWorkbench.Webapi.Provider;
+using AgentWorkbench.Webapi.Api;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -10,7 +10,7 @@ using Moq;
 using Xunit;
 using System.Text.Json;
 
-namespace AgentWorkbench.UnitTests.Host.Provider;
+namespace AgentWorkbench.UnitTests.Host.Api;
 
 /// <summary>
 /// <see cref="SettingsController"/> 的单元测试：被测单元是配置写入前的校验，以及

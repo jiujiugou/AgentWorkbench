@@ -1,10 +1,10 @@
 using AgentWorkbench.Domain;
 using AgentWorkbench.Persistence;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using AgentWorkbench.Webapi.Identity;
 using Microsoft.AspNetCore.Mvc;
 
-namespace AgentWorkbench.Webapi.Conversation;
+namespace AgentWorkbench.Webapi.Api;
 
 public sealed record CreateConversationRequest(string? Title);
 

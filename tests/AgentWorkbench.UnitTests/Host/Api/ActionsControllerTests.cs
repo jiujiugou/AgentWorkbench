@@ -2,15 +2,16 @@ using System.Security.Claims;
 using System.Text.Json;
 using AgentWorkbench.Ports;
 using AgentWorkbench.Webapi.Action;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using AgentWorkbench.Webapi.Identity;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Xunit;
 using PortsActionResult = AgentWorkbench.Ports.ActionResult;
+using AgentWorkbench.Webapi.Api;
 
-namespace AgentWorkbench.UnitTests.Host.Action;
+namespace AgentWorkbench.UnitTests.Host.Api;
 
 /// <summary>
 /// <see cref="ActionsController"/> 的单元测试：被测单元是「HTTP 输入 → 域请求」这一层转换，

@@ -11,7 +11,7 @@ using AgentWorkbench.Runtime.Tools;
 using AgentWorkbench.Shared;
 using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Webapi.Action;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using AgentWorkbench.Webapi.Identity;
 using AgentWorkbench.Webapi.Conversation;
 using AgentWorkbench.Webapi.Knowledge;
@@ -21,8 +21,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
+using AgentWorkbench.Webapi.Api;
 
-namespace AgentWorkbench.UnitTests.Host.Conversation;
+namespace AgentWorkbench.UnitTests.Host.Api;
 
 /// <summary>
 /// <see cref="AgentHub"/> 的单元测试：被测单元是<b>入口守卫的顺序</b>与「事件 → 前端推送」的接线。

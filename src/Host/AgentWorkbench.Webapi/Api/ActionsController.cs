@@ -1,9 +1,9 @@
-namespace AgentWorkbench.Webapi.Action;
+namespace AgentWorkbench.Webapi.Api;
 
 using System.Text.Json;
 using AgentWorkbench.Ports;
 using AgentWorkbench.Webapi.Action;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using AgentWorkbench.Webapi.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

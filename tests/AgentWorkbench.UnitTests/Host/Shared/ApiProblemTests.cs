@@ -1,12 +1,12 @@
 using System.Text.Json;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.Options;
 using Xunit;
 
-namespace AgentWorkbench.UnitTests.Host.Http;
+namespace AgentWorkbench.UnitTests.Host.Shared;
 
 /// <summary>
 /// <see cref="ApiProblem"/> 的单元测试：被测单元是「<see cref="ApiError"/> → HTTP 响应」这一个翻译动作。

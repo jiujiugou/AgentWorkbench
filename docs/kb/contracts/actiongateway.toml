@@ -209,7 +209,7 @@ id = "ACT-TRACEVIEW-001"
 section = "2.6"
 document = "docs/core/动作闸.md"
 statement = "按「哪一次输入」取合并视图时只搬不猜：同会话不同消息不混入、未收口留 null、坏数据留原文；会话不属于当前身份时 404 且不取数"
-impl_path = "src/Host/AgentWorkbench.Webapi/Trace/TracesController.cs"
+impl_path = "src/Host/AgentWorkbench.Webapi/Api/TracesController.cs"
 impl_symbols = ["Get"]
 [[contract.evidence]]
 kind = "test"

@@ -13,8 +13,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
+using AgentWorkbench.Webapi.Api;
 
-namespace AgentWorkbench.UnitTests.Host.Knowledge;
+namespace AgentWorkbench.UnitTests.Host.Api;
 
 /// <summary>
 /// <see cref="DocumentsController"/> 的单元测试：被测单元是上传的<b>四种拒收及其顺序</b>，

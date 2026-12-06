@@ -2,7 +2,7 @@ using AgentWorkbench.Runtime.Harness;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
-namespace AgentWorkbench.Webapi.Ops;
+namespace AgentWorkbench.Webapi.Api;
 
 /// <remarks>
 /// 健康检查是唯一匿名端点：探活/编排器在登录前就要能问「你活着吗」。

@@ -1,10 +1,10 @@
 using AgentWorkbench.Persistence;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 
-namespace AgentWorkbench.Webapi.Identity;
+namespace AgentWorkbench.Webapi.Api;
 
 public sealed record LoginRequest(string UserName, string Password);
 

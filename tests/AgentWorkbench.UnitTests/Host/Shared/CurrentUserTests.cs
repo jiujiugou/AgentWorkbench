@@ -1,9 +1,9 @@
 using System.Security.Claims;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using AgentWorkbench.Webapi.Identity;
 using Xunit;
 
-namespace AgentWorkbench.UnitTests.Host.Http;
+namespace AgentWorkbench.UnitTests.Host.Shared;
 
 /// <summary>
 /// <see cref="CurrentUser"/> 的单元测试：被测单元是三个只读 claim 读取器 + 一个归属守卫。

@@ -5,12 +5,12 @@ using AgentWorkbench.Knowledge.Abstractions;
 using AgentWorkbench.Shared;
 using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Persistence;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace AgentWorkbench.Webapi.Knowledge;
+namespace AgentWorkbench.Webapi.Api;
 
 [ApiController]
 [Route("api/documents")]

@@ -2,11 +2,11 @@ using System.Text;
 using System.Text.Json;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Ports;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using AgentWorkbench.Webapi.Identity;
 using Microsoft.AspNetCore.Mvc;
 
-namespace AgentWorkbench.Webapi.Trace;
+namespace AgentWorkbench.Webapi.Api;
 
 /// <summary>
 /// 「一次输入」的合并视图：run 轨迹 + 动作审计 + 动作现场，一份 JSON 取全。

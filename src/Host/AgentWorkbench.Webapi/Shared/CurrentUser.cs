@@ -1,6 +1,6 @@
 using System.Security.Claims;
 
-namespace AgentWorkbench.Webapi.Http;
+namespace AgentWorkbench.Webapi.Shared;
 
 /// <summary>从当前请求的身份里取租户与用户。多租户的读写都必须经过这里，禁止从请求体读归属。</summary>
 /// <remarks>

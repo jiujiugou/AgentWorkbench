@@ -1,12 +1,12 @@
 using AgentWorkbench.Persistence;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using AgentWorkbench.Webapi.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
-namespace AgentWorkbench.Webapi.Identity;
+namespace AgentWorkbench.Webapi.Api;
 
 public sealed record CreateMemberBody(
     string? UserName,

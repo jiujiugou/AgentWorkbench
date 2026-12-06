@@ -2,7 +2,7 @@ using AgentWorkbench.Observability;
 using AgentWorkbench.Runtime.Harness;
 using Microsoft.AspNetCore.Mvc;
 
-namespace AgentWorkbench.Webapi.Agent;
+namespace AgentWorkbench.Webapi.Api;
 
 /// <summary>
 /// Harness 的只读观察口：能力位与单次 run 的结果。

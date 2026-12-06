@@ -11,14 +11,14 @@ using AgentWorkbench.Shared;
 using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Runtime.Tools;
 using AgentWorkbench.Webapi.Action;
-using AgentWorkbench.Webapi.Http;
+using AgentWorkbench.Webapi.Shared;
 using AgentWorkbench.Webapi.Identity;
 using AgentWorkbench.Webapi.Conversation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 
-namespace AgentWorkbench.Webapi.Conversation;
+namespace AgentWorkbench.Webapi.Api;
 
 /// <summary>客户端发起的对话请求。</summary>
 /// <param name="ConversationId">想接着哪个会话；不属于自己时由仓储另建新会话。</param>

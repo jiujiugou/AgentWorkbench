@@ -1,4 +1,4 @@
-namespace AgentWorkbench.Webapi.Http;
+namespace AgentWorkbench.Webapi.Shared;
 
 /// <summary>
 /// HTTP 错误边界的输入描述：纯数据，不引用 ASP.NET、不引用任何业务模块。

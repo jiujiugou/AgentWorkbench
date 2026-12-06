@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 
-namespace AgentWorkbench.Webapi.Http;
+namespace AgentWorkbench.Webapi.Shared;
 
 /// <summary>
 /// 统一错误载体：用 ASP.NET Core 的 ProblemDetailsFactory（RFC 9457）生成错误体，
