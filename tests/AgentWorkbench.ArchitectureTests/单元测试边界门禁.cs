@@ -63,7 +63,7 @@ public sealed class 单元测试边界门禁
         var probe = Path.Combine(root, "tests", "AgentWorkbench.UnitTests", "Core", "__boundary_probe__.cs");
         try
         {
-            File.WriteAllText(probe, "using AgentWorkbench.Webapi.Actions;\n");
+            File.WriteAllText(probe, "using AgentWorkbench.Webapi.Action;\n");
             var coreDir = Path.Combine(root, "tests", "AgentWorkbench.UnitTests", "Core");
             var hit = Directory.EnumerateFiles(coreDir, "*.cs", SearchOption.AllDirectories)
                 .Any(f => Regex.IsMatch(File.ReadAllText(f),

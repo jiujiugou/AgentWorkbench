@@ -8,7 +8,7 @@ watch = [
   "src/Core/Ports/Action*.cs",                                          # 请求/结果/拒绝码/身份与来源端口的形状
   "src/Core/Tools/AgentWorkbench.Tools.Builtin/ProposeActionTool.cs",    # §3.1 填单工具的三条边界
   "src/Core/Tools/AgentWorkbench.Tools.Builtin/ActionRequestId.cs",      # §2.4 请求号派生规则
-  "src/Host/AgentWorkbench.Webapi/Actions/**",                           # 身份与输入来源只由宿主提供
+  "src/Host/AgentWorkbench.Webapi/Action/**",                           # 身份与输入来源只由宿主提供
 ]
 
 [[documents.evidence]]

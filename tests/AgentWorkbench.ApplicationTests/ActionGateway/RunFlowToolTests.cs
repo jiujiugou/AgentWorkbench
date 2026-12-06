@@ -5,7 +5,7 @@ using AgentWorkbench.Gitea;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Persistence.ActionStore;
 using AgentWorkbench.Ports;
-using AgentWorkbench.Webapi.Actions;
+using AgentWorkbench.Webapi.Action;
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
 using Xunit;

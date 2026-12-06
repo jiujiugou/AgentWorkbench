@@ -4,7 +4,7 @@ using System.Text.Json;
 using AgentWorkbench.ActionGateway;
 using AgentWorkbench.Ports;
 using AgentWorkbench.Tools.Builtin;
-using AgentWorkbench.Webapi.Actions;
+using AgentWorkbench.Webapi.Action;
 using Microsoft.Extensions.AI;
 using Xunit;
 

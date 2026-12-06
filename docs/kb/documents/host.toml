@@ -9,4 +9,4 @@ watch = [
 ]
 [[documents.evidence]]
 type = "source"
-path = "src/Host/AgentWorkbench.Webapi/Controllers/ActionsController.cs"
+path = "src/Host/AgentWorkbench.Webapi/Action/ActionsController.cs"

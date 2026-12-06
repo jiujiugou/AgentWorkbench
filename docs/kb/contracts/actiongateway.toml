@@ -114,13 +114,13 @@ impl_path = "src/Core/Tools/AgentWorkbench.Tools.Builtin/ActionRequestId.cs"
 impl_symbols = ["Derive", "Canonicalize"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.UnitTests/Host/Actions/InputIdentityTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/InputIdentityTests.cs"
 cases = ["Derive_缺编号时抛且带归类码", "Derive_同一输入两次算同一个号", "Derive_隔离维度不同则号不同", "Derive_参数不同则号不同"]
 strength = "模块级：同输入同号、隔离维度不同换号、参数不同换号，三种情形都是行为断言"
 mutation = "把派生改成随机号，或把隔离维度从派生输入里去掉 → 对应用例变红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.UnitTests/Host/Actions/InputIdentityTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/InputIdentityTests.cs"
 cases = ["Derive_参数键序不同仍算同一个号", "Derive_参数转义写法不同仍算同一个号", "Derive_数组顺序不同就是不同的号"]
 strength = "纯函数级：规范化三个方向都钉住——对象键序无关、字符串转义写法无关（走序列化器而非取原文）、数组保持原序（顺序有语义，排序会把两个真实不同的请求合并成一个）"
 mutation = "把 Canonicalize 的 OrderBy 去掉 → 键序那条红；字符串那支改成 GetRawText() → 转义那条红；数组也排序 → 数组顺序那条红（2026-11-30 变异实测，改 OrderBy 一处红 1 条）"
@@ -209,7 +209,7 @@ id = "ACT-TRACEVIEW-001"
 section = "2.6"
 document = "docs/core/动作闸.md"
 statement = "按「哪一次输入」取合并视图时只搬不猜：同会话不同消息不混入、未收口留 null、坏数据留原文；会话不属于当前身份时 404 且不取数"
-impl_path = "src/Host/AgentWorkbench.Webapi/Controllers/TracesController.cs"
+impl_path = "src/Host/AgentWorkbench.Webapi/Trace/TracesController.cs"
 impl_symbols = ["Get"]
 [[contract.evidence]]
 kind = "test"

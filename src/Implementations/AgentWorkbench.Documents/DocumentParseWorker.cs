@@ -48,18 +48,21 @@ public sealed class DocumentParseWorker : BackgroundService
         _logger = logger;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <summary>
+    /// 启动恢复在服务被标记为「已启动」之前完成。
+    /// </summary>
+    /// <remarks>
+    /// 放在 <c>ExecuteAsync</c> 里会留一个窗口：<c>StartAsync</c> 已返回、端点已能收请求，
+    /// 而上一进程留下的未完成文档还没回到队列。放在这里，恢复完成才叫就绪。
+    /// 恢复失败不抛——一次读库异常不该让整个解析能力永久停摆，记 ERROR 后继续，手动重解析仍可用。
+    /// </remarks>
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        _logger.LogInformation("DocumentParseWorker started.");
-
-        // 先恢复再读队列：队列是内存 Channel，上一进程留下的未完成文档不在里面。
-        // 恢复失败不能拖垮 Worker——否则一次读库异常会让整个解析能力永久停摆；
-        // 记一条 ERROR 后继续，手动重解析仍然可用。
         try
         {
-            await _recovery.RecoverAsync(stoppingToken);
+            await _recovery.RecoverAsync(cancellationToken);
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return;
         }
@@ -67,6 +70,13 @@ public sealed class DocumentParseWorker : BackgroundService
         {
             _logger.LogError(ex, "启动恢复失败：未完成的文档没能重新入队，需要手动重解析");
         }
+
+        await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _logger.LogInformation("DocumentParseWorker started.");
 
         await foreach (var documentId in _queue.ReadAllAsync(stoppingToken))
         {

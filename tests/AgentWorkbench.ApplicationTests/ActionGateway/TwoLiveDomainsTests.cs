@@ -2,7 +2,7 @@ using System.Text.Json;
 using AgentWorkbench.Dolibarr;
 using AgentWorkbench.Gitea;
 using AgentWorkbench.Ports;
-using AgentWorkbench.Webapi.Actions;
+using AgentWorkbench.Webapi.Action;
 using Xunit;
 
 namespace AgentWorkbench.ApplicationTests.ActionGateway;
