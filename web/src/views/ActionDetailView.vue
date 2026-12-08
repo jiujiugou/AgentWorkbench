@@ -3,7 +3,7 @@
  * 一张动作单的完整视图。承载界面契约的四格：
  *
  * - **S05** 这一单是什么：动作名、结构化参数、提交时间、来源
- * - **S06** 四道闸门逐道结论与理由（不许合成一个总状态）
+ * - **S06** 五道闸门逐道结论与理由（不许合成一个总状态）
  * - **S08** 外部系统里变成了什么：单号、**回放标记**、**不确定态**
  * - **S10** 终态 + 归类码，与正文分开；轨迹可回放
  *
@@ -24,13 +24,15 @@ const result = ref<ActionResultDto | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
 
-/** 四道闸门的顺序固定：Schema → Permission → BusinessRule → Audit（契约 S06）。 */
-const GATES = ['schema', 'permission', 'business_rule', 'audit'] as const
+/** 五道闸门的顺序固定：Schema → Permission → BusinessRule → Policy → Audit（契约 S06）。
+ *  漏掉 policy 的后果不是少一行：审批人看不到「这个动作依据哪条制度」，而那是他签字的前提。 */
+const GATES = ['schema', 'permission', 'business_rule', 'policy', 'audit'] as const
 
 const GATE_LABELS: Record<string, string> = {
   schema: '结构',
   permission: '权限',
   business_rule: '业务规则',
+  policy: '制度依据',
   audit: '审计',
 }
 
@@ -196,9 +198,9 @@ watch(requestId, load)
           </details>
         </section>
 
-        <!-- 四道闸门（S06） -->
+        <!-- 五道闸门（S06） -->
         <section class="ad-card">
-          <h2 class="ad-h2">四道闸门</h2>
+          <h2 class="ad-h2">五道闸门</h2>
           <p class="ad-note">
             逐道判定，<strong>缺任何一道就是没走完</strong>。任一道 deny，执行体零调用。
           </p>

@@ -70,7 +70,7 @@ export interface ActionSummary {
  */
 export interface TraceEvent {
   requestId: string
-  /** 四道闸门之一（`schema` / `permission` / `business_rule` / `audit`）或 `approval` / `execute`。 */
+  /** 五道闸门之一（`schema` / `permission` / `business_rule` / `policy` / `audit`）或 `approval` / `execute`。 */
   stage: string
   /** `allow` / `deny` / `written` / `pending` / `succeeded` / `failed` / … */
   outcome: string

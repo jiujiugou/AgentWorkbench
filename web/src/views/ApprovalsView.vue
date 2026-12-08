@@ -9,7 +9,7 @@
  * 2. **把 JSON 当审批依据就是演戏**（"an approval card that hides the payload is theater"）。
  *    参数要可读、可核对，但按字段排出来，不是让审批人自己解析括号。
  * 3. **说清能否撤销**：不能撤销的必须先说。本版没有一键撤销，就明说没有。
- * 4. **技术细节折叠，后果不许折叠**。四道闸门收成一行「4 项自动检查已通过」可展开——
+ * 4. **技术细节折叠，后果不许折叠**。五道闸门收成一行「5 项自动检查已通过」可展开——
  *    审批人要的是「有没有拦下来」，不是每道闸门的英文名。
  * 5. **不提供「改参数后批准」**：改参数等于换一张单，必须重走 S05–S06。
  *    想改就拒绝并说明，让模型重提。
@@ -30,11 +30,12 @@ const router = useRouter()
 
 const canDecide = computed(() => me.value?.role === 'owner')
 
-const GATES = ['schema', 'permission', 'business_rule', 'audit'] as const
+const GATES = ['schema', 'permission', 'business_rule', 'policy', 'audit'] as const
 const GATE_LABELS: Record<string, string> = {
   schema: '格式',
   permission: '权限',
   business_rule: '业务规则',
+  policy: '制度依据',
   audit: '留痕',
 }
 

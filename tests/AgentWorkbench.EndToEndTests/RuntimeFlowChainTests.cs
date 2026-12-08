@@ -79,10 +79,10 @@ public sealed class RuntimeFlowChainTests : IClassFixture<ChainFixture>
         chain.RequestId = S05Segments.DeriveRequestId(chain, _fixture);     // 算出能反查的请求号（枢纽）
         S05Segments.AssertIdempotencyDerivation(chain, _fixture);           // 同输入同号、改参数换号
 
-        S06Segments.AssertFourGates(chain, _fixture);                       // 四道闸按序放行
+        S06Segments.AssertFiveGates(chain, _fixture);                       // 五道闸按序放行
         S06Segments.AssertValidated(chain, _fixture);                       // 全过，没有任何一道拒
 
-        S07Segments.AssertAutoApproved(chain, _fixture);                    // 免审批：四道之后直接执行
+        S07Segments.AssertAutoApproved(chain, _fixture);                    // 免审批：五道之后直接执行
 
         S08Segments.AssertExecutedOnce(chain, _fixture);                    // 只执行一次，副作用只一次
 
@@ -132,7 +132,7 @@ public sealed class RuntimeFlowChainTests : IClassFixture<ChainFixture>
         S05Segments.AssertActionRequestShape(chain, _fixture);
         chain.RequestId = S05Segments.DeriveRequestId(chain, _fixture);
         S05Segments.AssertIdempotencyDerivation(chain, _fixture);
-        S06Segments.AssertFourGates(chain, _fixture);
+        S06Segments.AssertFiveGates(chain, _fixture);
         S06Segments.AssertValidated(chain, _fixture);
 
         // 挂起了：有"待审批"记录，但没有任何执行记录，对方系统一次都没被调用。

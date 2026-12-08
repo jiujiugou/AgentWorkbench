@@ -79,7 +79,7 @@ dotnet run --project tools/erp-live-probe/erp-live-probe.csproj
 ERP_LIVE_ALLOW_WRITES=true dotnet run --project tools/erp-live-probe/erp-live-probe.csproj
 ```
 
-**装置走的路**：`ActionRunService → 四道闸 → ErpActionSet → McpActionExecutor → 绑定 → McpToolInvoker
+**装置走的路**：`ActionRunService → 五道闸 → ErpActionSet → McpActionExecutor → 绑定 → McpToolInvoker
 → stdio → frappe_mcp/server.py → 真 Frappe`。**不直连 REST、不注入 HttpMessageHandler 替身。**
 
 写动作会在共享站上留下**不可删**的东西，跑之前先记一下当前 PO / PR / PI / PE 总数：
@@ -102,7 +102,7 @@ ERP_LIVE_ALLOW_WRITES=true dotnet run --project tools/erp-live-probe/erp-live-pr
 | 1.4 | 不存在的单不冒充成功 | 查 `PUR-ORD-9999-99999` | `failed` + 非空错误码 | 把不存在当成功 |
 | 1.5 | `doctype` 不可被请求覆盖 | 请求里塞 `doctype=User` | `failed` + `mcp_invalid_arguments`，**零外呼** | 一次查询能指到别的表 = 越权读 |
 
-### 2.2 四道闸
+### 2.2 五道闸
 
 | # | 验什么 | 怎么跑 | 期望 | 失败意味着 |
 |---|---|---|---|---|

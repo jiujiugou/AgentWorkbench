@@ -61,7 +61,7 @@
 | **S03** | Harness 组上下文     | 抢会话闸 → 发起模型调用之前                   | `Segments/S03Segments.cs`                                  |
 | **S04** | 模型决策             | 模型响应 → 输出变成下一步                    | `Segments/S04Segments.cs`                                  |
 | **S05** | 动作请求成型           | 模型工具 / 宿主入口 → `ActionRequest` 进网关 | `Segments/S05Segments.cs`                                  |
-| **S06** | 四道闸门             | `ActionRequest` → `Validated`     | `Segments/S06Segments.cs`                                  |
+| **S06** | 五道闸门             | `ActionRequest` → `Validated`     | `Segments/S06Segments.cs`                                  |
 | **S07** | 审批：挂起 or 直接放行    | 需要人批 → 审批结论交给 S08                 | `Segments/S07Segments.cs`                                  |
 | **S08** | 执行：幂等 → 连接器 → 外部 | 幂等领取成功 → 终态落库                     | `Segments/S08Segments.cs`                                  |
 | **S09** | 结果回传模型           | 工具环跑起来 → 文本答复 / 明确终态              | `Segments/S09Segments.cs`                                  |
@@ -186,10 +186,16 @@
 
 S05 共 31 个方法、仅 12 条头部声明写了负控；其余 19 条**没有变异自证**，不冒充已验。
 
-### S06 四道闸门（13 方法）
+### S06 五道闸门
+
+> **校准注（2026-12）**：本节下面的方法编号与「13 方法」是 Sxx_NN 时代的记录，那套编号已废弃
+> （见 §2「不再登记用例 / 方法数」）。当前的格内判据只有两个方法：`S06Segments.AssertFiveGates`
+> （按 `seq` 断言五道顺序与结论）与 `S06Segments.AssertValidated`（五道全过且无 deny）。
+> 闸门数已由四道改为五道：Schema → Permission → BusinessRule → **Policy** → Audit。
+> 保留下表是为了留住当时的变异记录，不要让读者以为现在还有 S06_01…S06_13 这些用例。
 
 起于 `ActionRequest` 进网关，止于 `Validated` 交给 S07。
-四道按序 Schema → Permission → BusinessRule → Audit；第 4 道是审计落痕，**不是**审批闸。
+五道按序 Schema → Permission → BusinessRule → Policy → Audit；第 5 道是审计落痕，**不是**审批闸。
 四栏覆盖：顺序被换 → 02、08、09、10；某道没落痕 / 落痕没依据 → 01–03、08、12；审计写失败仍放行 → 04；不许留下什么 → 01–04、10、13。
 
 **变异自证（2026-11-27 逐条实跑，改坏 → 跑红 → 恢复）**：13 条全 RED。
