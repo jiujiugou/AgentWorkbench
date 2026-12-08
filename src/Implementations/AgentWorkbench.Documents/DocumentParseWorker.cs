@@ -206,10 +206,13 @@ public sealed class DocumentParseWorker : BackgroundService
 
             if (index.Failure is { Kind: FailureKind.Permanent })
             {
+                // 带期望值：这期间用户点重解析把状态改回 pending 时，本次终态必须落空，
+                // 否则在途的旧 Worker 会把用户刚发起的重解析吞掉。
                 await _repository.UpdateStatusAsync(
                     documentId, DocumentStatus.Failed,
                     $"索引失败（{index.Failure.Code}）：{index.Failure.Message}",
-                    cleaned.Count, DateTimeOffset.UtcNow.ToString("o"));
+                    cleaned.Count, DateTimeOffset.UtcNow.ToString("o"),
+                    expectedStatus: DocumentStatus.Parsing);
                 _logger.LogError(
                     "文档 {DocumentId} 索引永久失败：{Code} {Message}（已解析 {Pages} 页 / {Chunks} 块，全文仍可用）",
                     documentId, index.Failure.Code, index.Failure.Message, cleaned.Count, chunkRecords.Count);
@@ -223,8 +226,19 @@ public sealed class DocumentParseWorker : BackgroundService
                     documentId, index.Failure.Code, index.Failure.Kind);
             }
 
-            await _repository.UpdateStatusAsync(
-                documentId, DocumentStatus.Parsed, null, cleaned.Count, DateTimeOffset.UtcNow.ToString("o"));
+            var written = await _repository.UpdateStatusAsync(
+                documentId, DocumentStatus.Parsed, null, cleaned.Count, DateTimeOffset.UtcNow.ToString("o"),
+                expectedStatus: DocumentStatus.Parsing);
+
+            // 写不进去说明状态在解析期间被改了（用户重解析）或文档已删。
+            // 此时索引页/块可能已经落库，但绝不能记「已解析」——那会掩盖这次写落空，
+            // 让界面显示旧 Worker 的终态而用户以为重解析已完成。
+            if (!written)
+            {
+                _logger.LogWarning(
+                    "文档 {DocumentId} 终态写落空（解析期间状态被改或已删除），不记已解析", documentId);
+                return;
+            }
 
             _logger.LogInformation(
                 "已解析 {DocumentId}: {Pages} 页, {Chunks} 块, 向量 {Vectors} 块",
@@ -232,7 +246,11 @@ public sealed class DocumentParseWorker : BackgroundService
         }
         catch (Exception ex)
         {
-            await _repository.UpdateStatusAsync(documentId, DocumentStatus.Failed, ex.Message, null, null);
+            // 这里同样带期望值：异常路径也可能撞上「用户重解析」，不能让失败的旧 Worker
+            // 把新排队的那次标成 failed。
+            await _repository.UpdateStatusAsync(
+                documentId, DocumentStatus.Failed, ex.Message, null, null,
+                expectedStatus: DocumentStatus.Parsing);
             throw;
         }
     }

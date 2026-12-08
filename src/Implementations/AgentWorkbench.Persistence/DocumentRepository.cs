@@ -6,7 +6,19 @@ namespace AgentWorkbench.Persistence;
 public interface IDocumentRepository
 {
     Task InsertAsync(DocumentRecord document);
-    Task UpdateStatusAsync(string id, string status, string? error, int? pageCount, string? parsedAt);
+
+    /// <summary>
+    /// 更新状态；<paramref name="expectedStatus"/> 非空时，只有当前状态仍等于它才写。
+    /// 返回是否真的写入了。
+    /// </summary>
+    /// <remarks>
+    /// 条件更新挡的是在途 Worker 覆盖用户意图：解析中途用户点重解析（状态回到 pending），
+    /// 旧 Worker 完成时若无条件写 parsed，就把这次重解析吞掉。带期望值后那次写会落空。
+    /// 用单条 UPDATE 而非读-改-写，也顺带解决「读到之后文档被删」时 EF 抛并发异常的问题。
+    /// </remarks>
+    Task<bool> UpdateStatusAsync(
+        string id, string status, string? error, int? pageCount, string? parsedAt,
+        string? expectedStatus = null);
     Task<DocumentRecord?> GetAsync(string id);
     Task<IReadOnlyList<DocumentRecord>> ListAsync();
 
@@ -67,31 +79,45 @@ public sealed class DocumentRepository(
     }
 
     /// <remarks>
-    /// 原 SQL 用 <c>COALESCE(@pageCount, page_count)</c> / <c>COALESCE(@parsedAt, parsed_at)</c>：
-    /// 传 <c>null</c> 表示「这两个字段不动」。EF 的 <c>ExecuteUpdate</c> 表达不了条件式赋值，
-    /// 所以读改写；EF 只写回被修改的属性，不会把整行覆盖。
+    /// 单条条件 UPDATE。传 <c>null</c> 的 pageCount / parsedAt 表示「这两个字段不动」，
+    /// 用 SQL 侧 <c>COALESCE</c> 实现，不做读-改-写。
+    /// <para>
+    /// <b>为什么必须单条 UPDATE</b>：读-改-写在「读到之后、写回之前」这个窗口里，
+    /// 另一条线程可以改状态或删记录。前者让在途 Worker 終态覆盖用户的重解析，
+    /// 后者让 EF 的 SaveChanges 影响 0 行而抛并发异常。条件 UPDATE 把「判断」和「写入」
+    /// 放进同一条语句，落空就是落空——返回值告诉调用方这次写没生效，不制造异常。
+    /// </para>
     /// </remarks>
-    public async Task UpdateStatusAsync(string id, string status, string? error, int? pageCount, string? parsedAt)
+    public async Task<bool> UpdateStatusAsync(
+        string id, string status, string? error, int? pageCount, string? parsedAt,
+        string? expectedStatus = null)
     {
         using var scope = logger.BeginScope(new Dictionary<string, object> { ["DocumentId"] = id });
 
         await using var db = await contextFactory.CreateDbContextAsync();
-        var entity = await db.Documents.FirstOrDefaultAsync(d => d.Id == id);
-        if (entity is null)
+        var rows = await db.Documents
+            .Where(d => d.Id == id && (expectedStatus == null || d.Status == expectedStatus))
+            .ExecuteUpdateAsync(s =>
+            {
+                // null 表示「这个字段不动」——不调用 SetProperty，而不是写回原值。
+                s.SetProperty(d => d.Status, status);
+                s.SetProperty(d => d.Error, error);
+                if (pageCount is not null)
+                    s.SetProperty(d => d.PageCount, pageCount.Value);
+                if (parsedAt is not null)
+                    s.SetProperty(d => d.ParsedAt, parsedAt);
+            });
+
+        if (rows == 0)
         {
-            logger.LogWarning("Update document status: {DocumentId} not found", id);
-            return;
+            logger.LogWarning(
+                "Update document status skipped: {DocumentId} gone or status changed (expected {Expected})",
+                id, expectedStatus ?? "any");
+            return false;
         }
 
-        entity.Status = status;
-        entity.Error = error;
-        if (pageCount is not null)
-            entity.PageCount = pageCount.Value;
-        if (parsedAt is not null)
-            entity.ParsedAt = parsedAt;
-
-        await db.SaveChangesAsync();
         logger.LogInformation("Updated document status to {Status} (pages={PageCount})", status, pageCount);
+        return true;
     }
 
     public async Task<DocumentRecord?> GetAsync(string id)

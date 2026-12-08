@@ -17,3 +17,20 @@ path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
 cases = ["写端点必须显式声明角色"]
 strength = "扫 Api/ 源码：每个 [HttpPost/Put/Patch/Delete] 检查类级或方法级 [Authorize(Roles=...)]、方法级 [AllowAnonymous]、或白名单；同时断言扫到的写端点数 > 0（防空扫恒真）与白名单无陈旧条目"
 mutation = "去掉 SettingsController 类级 [Authorize(Roles=...)] → 红并点名 7 个写端点；降成裸 [Authorize] → 同样红（证明查的是 Roles 不是 Authorize）；白名单塞一个不存在的方法 → 陈旧条目断言红（三条均实测 2026-12-06）"
+
+# 文档状态的条件更新：两个没有客户端的执行体（解析 Worker 与 HTTP 重解析/删除）改同一行。
+# 挂在身份文档下不是归属分类，是「认证之后的写权限如何不被并发架空」的延续。
+
+[[contract]]
+id = "DOC-STATUS-CAS-001"
+section = "4."
+document = "docs/运行形态与边界.md"
+statement = "文档状态更新带期望值，只有当前状态符合才写；返回是否真的写入，在途 Worker 的终态不得覆盖用户的重解析，删除后写不复活记录"
+impl_path = "src/Implementations/AgentWorkbench.Persistence/DocumentRepository.cs"
+impl_symbols = ["UpdateStatusAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Documents/DocumentStatusCasTests.cs"
+cases = ["C1_状态被改成pending后旧Worker的parsed写落空", "C2_删除后Worker写终态落空且不复活文档", "C3_状态符合期望时写入成功且null字段不动"]
+strength = "真 SQLite 临时库（跑真迁移）：先置 parsing，模拟重解析改回 pending，旧 Worker 写 parsed 断言落空且 parsed_at 未被污染；删除后写终态断言落空且记录不存在；正向对照断言 null 字段不动，防止「永远落空」也能让前两条绿"
+mutation = "去掉 Where 的 expectedStatus 条件 → C1 红（实测 2026-12-08，C2 不红因为删除后 id 本就不存在）；落空分支改 return true → C1 与 C2 都红（实测 2026-12-08）。Worker 的终态写入带 expectedStatus=parsing 且落空时不记「已解析」"

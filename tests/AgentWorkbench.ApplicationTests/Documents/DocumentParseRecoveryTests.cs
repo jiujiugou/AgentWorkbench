@@ -40,7 +40,9 @@ public sealed class DocumentParseRecoveryTests
             => Task.FromResult(unfinished);
 
         public Task InsertAsync(DocumentRecord document) => throw new NotSupportedException();
-        public Task UpdateStatusAsync(string id, string status, string? error, int? pageCount, string? parsedAt)
+        public Task<bool> UpdateStatusAsync(
+            string id, string status, string? error, int? pageCount, string? parsedAt,
+            string? expectedStatus = null)
             => throw new NotSupportedException();
         public Task<DocumentRecord?> GetAsync(string id) => throw new NotSupportedException();
         public Task<IReadOnlyList<DocumentRecord>> ListAsync() => throw new NotSupportedException();
