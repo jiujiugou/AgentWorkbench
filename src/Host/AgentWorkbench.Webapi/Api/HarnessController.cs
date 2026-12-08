@@ -9,10 +9,11 @@ namespace AgentWorkbench.Webapi.Api;
 ///
 /// <para>
 /// <b>这里没有「起 run」的端点，而且不该有。</b> 起 run 的唯一产品入口是 SignalR
-/// <c>/hubs/agent</c>（<c>Send</c> / <c>Ask</c> / <c>Stop</c>）：它带流式增量、工具完成事件、
+/// <c>/hubs/agent</c>（<c>Send</c> / <c>Stop</c>）：它带流式增量、工具完成事件、
 /// 会话复用与停止能力；而一个 HTTP <c>POST .../run</c> 两者都没有，一旦存在就会长出第二条
 /// 对话路径——客户端绕过输入级去重、界面拿不到增量、<c>Stop</c> 找不到目标，
 /// 同时还要单独维护一份身份作用域的建立与校验。
+/// 这条约束由 <c>tests/AgentWorkbench.ArchitectureTests/起run入口门禁.cs</c> 扫源码守着。
 /// </para>
 /// <para>
 /// 需要程序化起一次 run（脚本、验收、探针）时：产品路径走 Hub；

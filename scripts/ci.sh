@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# 本地小 CI：一条命令跑完编译、测试、文档检查。
+# 本地小 CI：一条命令跑完编译、后端测试、文档检查、前端判据。
 #
-#   ./scripts/ci.sh          # 全量：编译 → 全部测试 → 文档检查（约 40-60 秒）
-#   ./scripts/ci.sh --fast   # 快查：文档检查 + DocsHygiene（约 15 秒）
+#   ./scripts/ci.sh          # 全量：编译 → 后端全部测试 → 前端判据 → 文档三件套
+#   ./scripts/ci.sh --fast   # 快查：跳过编译与后端测试，只跑文档三件套（约 15 秒）
 #
 # 特点：无网络、无 --restore（AI 会话里 restore 是坏的）、无 CI 服务、跑完即退。
-# 判定：任一步出现"新红"就退出非零；已知红基线只告警不阻塞（见 KNOWN_REDS）。
+# 判定：任一步出现「新红」就退出非零；已知红基线只告警不阻塞（见 KNOWN_REDS）。
 # 错误格式：WHAT 发现了什么 / FIX 怎么改 / REF 去哪核对。
+#
+# 红条怎么读：**不解析 dotnet test 的控制台文字**，只读 TRX XML。
+# 曾经这里靠 `grep '^ *失败 AgentWorkbench'` 抽失败名——那是中文 locale 的输出，
+# 换英文 locale 就一条也抽不到，CI 于是全绿。判定不能依赖界面语言。
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -14,17 +18,16 @@ cd "$(dirname "$0")/.." || exit 2
 FAST=0
 [[ "${1:-}" == "--fast" ]] && FAST=1
 
-APP_TESTS="tests/AgentWorkbench.ApplicationTests/AgentWorkbench.ApplicationTests.csproj"
-
-# 已知红基线：只允许这些用例红。出现名单外的新红 → CI 失败。
-# 基线来源：2026-11-23 全量实测（3 条 F47 预期红 + 2 条 DocRoutingGate 历史红）。
-# 修好一条就从这里删一行；新增一条预期红要先想清楚是不是在把红条合法化。
+# 已知红基线：只允许这些用例红，出现名单外的红即失败。
+#
+# 当前为空，且**空是正确状态**：没有任何被接受的预期红。
+# 2026-11-23 的 5 条基线（DocRoutingGateTests.R0/R1、SessionContractTests.F47×3）随
+# dac0d1f「按职责分界」重构一并删除了测试类（见 docs/kb/contracts/memory.toml 的两条
+# 「未验，不冒充通过」），名单却一直留着——那 5 条永远匹配不到，只会遮住将来的真红。
+#
+# 维护规则：用例修好后从名单删一行；新增基线必须写清理由。
+# 名单里对不上本次真跑用例的条目会被点名（陈旧条目），不允许只增不减。
 KNOWN_REDS=(
-  "AgentWorkbench.ApplicationTests.Docs.DocRoutingGateTests.R0_检查器能认出伪造的断链与缺失目标"
-  "AgentWorkbench.ApplicationTests.Docs.DocRoutingGateTests.R1_索引路由词表里每个词必须在目标文档字面出现"
-  "AgentWorkbench.ApplicationTests.Runtime.SessionContractTests.F47_ToolRegistration_FallbackMustBeFalse"
-  "AgentWorkbench.ApplicationTests.Runtime.SessionContractTests.F47_DefaultOptions_LongTermEnabledMustBeFalse"
-  "AgentWorkbench.ApplicationTests.Runtime.SessionContractTests.F47_OptionsSource_DefaultMustBeFalse"
 )
 
 FAILED=0
@@ -51,18 +54,86 @@ step_run() { # step_run <名称> <命令...>：退出码即判定，成功只留
   rm -f "$log"
 }
 
+# 从 TRX 里取本次真跑到的用例名（全限定）。属性名不随 locale 变。
+trx_test_names() {
+  local dir="$1"
+  cat "$dir"/*.trx 2>/dev/null \
+    | tr '<' '\n' \
+    | grep '^UnitTestResult ' \
+    | sed -E 's/.*testName="([^"]*)".*/\1/' \
+    | sort -u
+}
+
 step_test() {
   printf '\n── 测试（含已知红基线）\n'
-  local log; log="$(mktemp)"
-  dotnet test AgentWorkbench.slnx --no-restore --no-build >"$log" 2>&1 || true
-  grep -E '^已通过!|^失败!' "$log" | sed 's/^/  /'
+  local log dir
+  log="$(mktemp)"
+  dir="$(mktemp -d)"
 
-  local reds unexpected=""
-  reds="$(grep -E '^ *失败 AgentWorkbench' "$log" | sed -E 's/^ *失败 //; s/ *\[[0-9]+ ms\]$//' | sort -u)"
+  dotnet test AgentWorkbench.slnx --no-restore --no-build \
+    --logger trx --results-directory "$dir" >"$log" 2>&1 || true
+
+  if ! compgen -G "$dir/*.trx" >/dev/null; then
+    tail -15 "$log" | sed 's/^/  /'
+    fail "测试"
+    printf '  WHAT：没有产出 TRX —— 测试根本没跑起来（编译失败，或 --no-build 时产物缺失）\n'
+    printf '  FIX ：先单跑 dotnet build AgentWorkbench.slnx 看编译错误\n'
+    printf '  REF ：AGENTS.md §6\n'
+    rm -f "$log"; rm -rf "$dir"; return 1
+  fi
+
+  # 全量用例名（用于核对基线是否陈旧，以及"到底跑了没"）
+  local all; all="$(trx_test_names "$dir")"
+
+  # 失败用例名（只认 outcome="Failed"，与界面语言无关）
+  local reds
+  reds="$(cat "$dir"/*.trx | tr '<' '\n' \
+    | grep '^UnitTestResult ' | grep 'outcome="Failed"' \
+    | sed -E 's/.*testName="([^"]*)".*/\1/' | sort -u)"
+
+  # 计数：total / failed，逐工程累加
+  local counts total failed
+  counts="$(cat "$dir"/*.trx | tr '<' '\n' | grep '^Counters ' \
+    | sed -E 's/.*total="([0-9]+)".*failed="([0-9]+)".*/\1 \2/')"
+  if [[ -n "$counts" ]]; then
+    total="$(printf '%s\n' "$counts" | awk '{s+=$1} END{print s+0}')"
+    failed="$(printf '%s\n' "$counts" | awk '{s+=$2} END{print s+0}')"
+    printf '  用例 %s 条，失败 %s 条\n' "$total" "$failed"
+  fi
+
+  if [[ -z "$all" ]]; then
+    # 恒真的绿等于没验：跑了 0 条用例必须红。
+    fail "测试"
+    printf '  WHAT：本次一条用例都没跑（TRX 里没有任何 UnitTestResult）\n'
+    printf '  FIX ：确认测试工程还在 slnx 里、且 --no-build 的产物是最新的\n'
+    printf '  REF ：AGENTS.md §6\n'
+    rm -f "$log"; rm -rf "$dir"; return 1
+  fi
+
+  # 基线里的死条目：对不上本次任何用例名（改名 / 删除 / 写错）。
+  local stale=""
+  if (( ${#KNOWN_REDS[@]} > 0 )); then
+    local k
+    for k in "${KNOWN_REDS[@]}"; do
+      if ! printf '%s\n' "$all" | grep -qxF "$k"; then
+        stale+="    $k"$'\n'
+      fi
+    done
+  fi
+
+  # 基线名单渲染成文本再用：空数组下 `${KNOWN_REDS[@]:-}` 在旧 bash + set -u 会炸，
+  # 而「名单为空 + 出现红」正是最需要它别炸的那条路径。
+  local known=""
+  if (( ${#KNOWN_REDS[@]} > 0 )); then
+    known="$(printf '%s\n' "${KNOWN_REDS[@]}")"
+  fi
+
+  local unexpected=""
   if [[ -n "$reds" ]]; then
+    local t
     while IFS= read -r t; do
       [[ -z "$t" ]] && continue
-      if ! printf '%s\n' "${KNOWN_REDS[@]}" | grep -qxF "$t"; then
+      if [[ -z "$known" ]] || ! printf '%s\n' "$known" | grep -qxF "$t"; then
         unexpected+="    $t"$'\n'
       fi
     done <<< "$reds"
@@ -71,16 +142,38 @@ step_test() {
   if [[ -n "$unexpected" ]]; then
     fail "测试"
     printf '  WHAT：出现已知基线之外的新红：\n%s' "$unexpected"
-    printf '  FIX ：修掉新红；若确实是"预期红"，把它加进 scripts/ci.sh 的 KNOWN_REDS 并写清理由\n'
+    printf '  FIX ：修掉新红；若确实是"预期红"，把它加进 KNOWN_REDS 并写清理由\n'
     printf '  REF ：AGENTS.md §4 第 6/8 条\n'
-    rm -f "$log"; return 1
+    rm -f "$log"; rm -rf "$dir"; return 1
+  fi
+
+  if [[ -n "$stale" ]]; then
+    # 不算失败：陈旧条目本身不代表代码坏了。但它会在每次运行里被点名，
+    # 因为一条永远匹配不到的红名单正是「将来真红被遮住」的地方。
+    fail "测试（基线陈旧）"
+    printf '  WHAT：KNOWN_REDS 里有对不上本次用例的条目（已删除或改名）：\n%s' "$stale"
+    printf '  FIX ：从 scripts/ci.sh 的 KNOWN_REDS 删掉这些行\n'
+    printf '  REF ：AGENTS.md §4 第 11 条\n'
+    rm -f "$log"; rm -rf "$dir"; return 1
   fi
 
   if [[ -n "$reds" ]]; then
     printf '  已知红 %s 条（不阻塞，名单见 KNOWN_REDS）\n' "$(printf '%s\n' "$reds" | wc -l | tr -d ' ')"
   fi
   pass "测试"
-  rm -f "$log"
+  rm -f "$log"; rm -rf "$dir"
+}
+
+step_web() {
+  if [[ ! -d web/node_modules ]]; then
+    printf '\n── 前端判据（vitest）\n'
+    fail "前端判据"
+    printf '  WHAT：web/node_modules 不存在，前端判据跑不了\n'
+    printf '  FIX ：cd web && npm ci\n'
+    printf '  REF ：AGENTS.md §6\n'
+    return
+  fi
+  step_run "前端判据（vitest）" bash -c 'cd web && npm test'
 }
 
 step_consistency() { # 口径漂移恒 0：只报 WARN 数，不阻塞
@@ -97,17 +190,11 @@ step_consistency() { # 口径漂移恒 0：只报 WARN 数，不阻塞
   rm -f "$log"
 }
 
-step_run "编译" dotnet build AgentWorkbench.slnx --no-restore -v q || true
+step_run "编译" dotnet build AgentWorkbench.slnx --no-restore -v q
 
 if [[ $FAST -eq 0 ]]; then
   step_test
-else
-  printf '\n── 测试（--fast：只跑 DocsHygiene）\n'
-  if dotnet test "$APP_TESTS" --no-restore --filter FullyQualifiedName~DocsHygieneTests >/tmp/aw_ci_docs.log 2>&1; then
-    tail -2 /tmp/aw_ci_docs.log | sed 's/^/  /'; pass "DocsHygiene"
-  else
-    tail -8 /tmp/aw_ci_docs.log | sed 's/^/  /'; fail "DocsHygiene"
-  fi
+  step_web
 fi
 
 step_run "文档元数据（kb_check）" python scripts/kb_check.py

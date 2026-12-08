@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- 架构门禁：零生产项目引用，只读 csproj 里的 ProjectReference。
+  <!-- 架构门禁：零生产项目引用，只读源码与 csproj。
        为什么刻意不引用任何 src 项目：门禁一旦与被测对象在同一个编译单元里，
        生产代码编译失败时门禁也跑不了，结构约束就失去独立性。
-       范围只限「模块引用不出错」：路径存在、无自引/重复/环、依赖方向铁律，
-       以及「底座的引用闭包不许出底座」（实现层与事后装置不能被底座拖进来）。
-       TOML 登记、业务禁词、文档触达、slnx 挂载都不在这里。 -->
+       代价是只能扫文本：守得住「有没有写」，守不住「写得对不对」。
+       现役门禁：模块引用 / 副作用出口 / 单元测试边界 / 写端点授权 / 动作编排边界 /
+       Hub 授权 / 起 run 入口（HTTP）。TOML 登记与文档触达不在这里。 -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsTestProject>true</IsTestProject>

@@ -1,9 +1,21 @@
 #!/usr/bin/env python3
-"""阶段状态：把某一格 Sxx 的测试结果翻译成一行无歧义状态。
+"""阶段状态：把某一格 Sxx 的判据翻译成一行无歧义状态。
 
 判据全部来自 dotnet test；本脚本不产生判据、不读文档、不手写状态。
 用法：python scripts/stage_gate.py S01
 退出码 0 = PASS，1 = BLOCKED，2 = 参数或运行错误。
+
+**这一格的判据住在哪：** `Sxx` 现在只表示「一次 run 的第几步」，不再是测试文件编号。
+`Segments/SxxSegments.cs` 是**断言帮助类**，本身没有 [Fact]；真正把它们串起来跑的是
+`RuntimeFlowChainTests` 的两条链（ChainA 免审批 / ChainB 走审批）。所以本脚本做两件事：
+
+1. 先确认这一格有没有装置：在链测试源码里找 `SxxSegments.`。找不到 → BLOCKED，
+   并且**点名**「本格没有装置」，不许用「0 条判据绿」含混过去。
+2. 再跑那两条链，按 TRX 判定。两条链是整个 run 的判据，任一红 → 本格 BLOCKED。
+
+这条设计回答了原来那个 bug：旧版按 `FullyQualifiedName~S06` 过滤 ApplicationTests，
+而 S 段早在重构时搬去了 EndToEndTests，于是每一格都 0 命中、永远 BLOCKED——
+「找不到装置」和「装置红了」被同一个输出掩盖。
 """
 
 from __future__ import annotations
@@ -17,18 +29,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 判据住在哪个测试项目，由「这一格归哪一侧」决定，不按项目大小分。
-# 内核格（Runtime.*）→ UnitTests/Core；宿主格（Hub）→ UnitTests/Host；流程格仍在 ApplicationTests/Flow。
-# 加新格时**必须**在这里登记，否则会落到默认项目、报 0 条 BLOCKED——那种「找不到」必须显形。
-CORE = ROOT / "tests" / "AgentWorkbench.UnitTests" / "AgentWorkbench.UnitTests.csproj"
-HOST = ROOT / "tests" / "AgentWorkbench.ApplicationTests" / "AgentWorkbench.ApplicationTests.csproj"
-PROJECTS = {
-    "S01": HOST,   # 入口契约：AgentHub
-    "S02": HOST,   # 身份与会话：AgentHub
-    "S03": HOST,   # 组上下文：Harness
-    "S04": HOST,   # 模型决策：流程验收，与其余 Sxx 同处；模块级单测在 UnitTests/Core
-}
-DEFAULT_PROJECT = HOST
+# 流程格全部由这两条链覆盖，所以只跑一个工程、一个过滤器。
+E2E_PROJECT = ROOT / "tests" / "AgentWorkbench.EndToEndTests" / "AgentWorkbench.EndToEndTests.csproj"
+CHAIN_SOURCE = ROOT / "tests" / "AgentWorkbench.EndToEndTests" / "RuntimeFlowChainTests.cs"
+CHAIN_FILTER = "FullyQualifiedName~RuntimeFlowChainTests"
+
+SEGMENTS = ROOT / "tests" / "AgentWorkbench.EndToEndTests" / "Segments"
 
 
 def local(tag: str) -> str:
@@ -59,17 +65,37 @@ def read_trx(path: Path) -> tuple[dict[str, str], list[str], list[str]]:
     return counters, failed, skipped
 
 
+def has_apparatus(key: str) -> bool:
+    """这一格在链测试里真的被调用了吗？
+
+    只看调用点（`S06Segments.`），不看文件是否存在：
+    文件存在但没人调，等于没有装置——那正是「写了没接上」。
+    """
+    if not SEGMENTS.exists():
+        return False
+    if not (SEGMENTS / f"{key}Segments.cs").exists():
+        return False
+    if not CHAIN_SOURCE.exists():
+        return False
+    text = CHAIN_SOURCE.read_text(encoding="utf-8")
+    return re.search(rf"\b{key}Segments\.", text) is not None
+
+
 def main() -> int:
     if len(sys.argv) != 2 or not re.fullmatch(r"S(0[1-9]|10)", sys.argv[1]):
         print("BLOCKED 用法：python scripts/stage_gate.py S01 … S10")
         return 2
     key = sys.argv[1]
-    project = PROJECTS.get(key, DEFAULT_PROJECT)
+
+    if not has_apparatus(key):
+        print(f"{key} BLOCKED 本格没有装置：Segments/{key}Segments.cs 未在 RuntimeFlowChainTests 里被调用")
+        print("   判据只在被链调用的断言上成立；文件存在但没人调等于没验。")
+        return 1
 
     with tempfile.TemporaryDirectory(prefix="aw-stage-") as tmp:
         cmd = [
-            "dotnet", "test", str(project), "--nologo",
-            "--filter", f"FullyQualifiedName~{key}&FullyQualifiedName!~Sentinel",
+            "dotnet", "test", str(E2E_PROJECT), "--nologo",
+            "--filter", CHAIN_FILTER,
             "--logger", "trx;LogFileName=stage.trx",
             "--results-directory", tmp,
         ]
@@ -89,26 +115,25 @@ def main() -> int:
 
     # 零条测试不能算通过：否则「这一格还没装置」会被误读成 PASS。
     if total == 0:
-        print(f"{key} BLOCKED 这一格还没有测试组（0 条判据，不能算通过）")
+        print(f"{key} BLOCKED 链测试一条都没跑（0 条判据，不能算通过）")
         return 1
     if failed_n > 0:
-        print(f"{key} BLOCKED {total - failed_n - len(skipped)}/{total} 条判据绿，不能进入下一格")
+        print(f"{key} BLOCKED 链上有红 → 本格不能进入下一格")
         for name in failed or ["（未取到用例名）"]:
             print("   - 红：" + name)
         for name in skipped:
             print("   - 未执行：" + name)
         return 1
-    # 未执行 ≠ 通过：这一格有步骤没有装置守着，状态必须是 BLOCKED，并且点名是哪一步。
+    # 未执行 ≠ 通过：链上有步骤没有装置守着，状态必须是 BLOCKED。
     if skipped:
-        print(f"{key} BLOCKED {total - len(skipped)}/{total} 条判据绿，{len(skipped)} 条未执行（无装置），不能进入下一格")
+        print(f"{key} BLOCKED {len(skipped)} 条链判据未执行（无装置），不能进入下一格")
         for name in skipped:
             print("   - 未执行：" + name)
         return 1
 
-    print(f"{key} PASS {total}/{total} 条判据绿，可以进入下一格")
+    print(f"{key} PASS 由 ChainA/ChainB 覆盖，{total}/{total} 条链判据绿")
     return 0
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")
-    raise SystemExit(main())
+    sys.exit(main())
