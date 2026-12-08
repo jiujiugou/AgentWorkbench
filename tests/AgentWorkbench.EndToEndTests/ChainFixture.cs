@@ -33,7 +33,7 @@ namespace AgentWorkbench.EndToEndTests;
 ///
 /// 为什么不换别的：网关、审批、执行、持久化正是这条链要验的接缝，mock 掉就白测了。
 /// </summary>
-public sealed class ChainFixture : WebApplicationFactory<Program>, IDisposable
+public class ChainFixture : WebApplicationFactory<Program>, IDisposable
 {
     private static int _counter;
 
@@ -43,10 +43,25 @@ public sealed class ChainFixture : WebApplicationFactory<Program>, IDisposable
     /// </summary>
     public ConfigurableScriptedFactory ModelFactory { get; } = new();
 
+    /// <summary>
+    /// 真正放进容器的模型工厂。并发用例覆盖这一个属性换成「按会话标记路由」的工厂；
+    /// 默认返回 <see cref="ModelFactory"/>，S 系列的行为一个字节都不变。
+    /// </summary>
+    protected virtual IChatClientFactory ModelFactoryForContainer => ModelFactory;
+
     protected override IHost CreateHost(IHostBuilder builder)
     {
         var suffix = Interlocked.Increment(ref _counter);
-        var dbPath = Path.Combine(Path.GetTempPath(), $"aw-chain-{Environment.ProcessId}-{suffix}.db");
+        // 本机测试进程对系统临时目录没有写权限。除了库文件，SQLite 建 FTS5 虚表时还要在
+        // temp store 里落临时文件——那里打不开的表现同样是 error 14，且伪装成「建表 SQL 错」。
+        // 所以 TEMP/TMP 与 SQLITE_TMPDIR 一起重定向到可写目录。
+        var scratch = Path.Combine(AppContext.BaseDirectory, "aw-tmp");
+        Directory.CreateDirectory(scratch);
+        Environment.SetEnvironmentVariable("TEMP", scratch);
+        Environment.SetEnvironmentVariable("TMP", scratch);
+        Environment.SetEnvironmentVariable("SQLITE_TMPDIR", scratch);
+
+        var dbPath = Path.Combine(scratch, $"aw-chain-{Environment.ProcessId}-{suffix}.db");
 
         // 库路径必须走 HostConfiguration：ConfigureAppConfiguration 的源要到 builder.Build() 才生效，
         // 而 AddNitroPersistence 在 Program 正文里就把它读走了——于是覆盖不生效，测试全写进开发库。
@@ -69,7 +84,7 @@ public sealed class ChainFixture : WebApplicationFactory<Program>, IDisposable
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<IChatClientFactory>();
-            services.AddSingleton<IChatClientFactory>(ModelFactory);
+            services.AddSingleton<IChatClientFactory>(ModelFactoryForContainer);
         });
         return base.CreateHost(builder);
     }
