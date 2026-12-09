@@ -18,6 +18,7 @@
     <Project Path="src/Core/Tools/AgentWorkbench.Tools.Builtin/AgentWorkbench.Tools.Builtin.csproj" />
     <Project Path="src/Core/Tools/AgentWorkbench.Tools.Mcp/AgentWorkbench.Tools.Mcp.csproj" />
     <Project Path="src/Core/Actions/AgentWorkbench.ActionGateway/AgentWorkbench.ActionGateway.csproj" />
+    <Project Path="src/Core/Actions/AgentWorkbench.ActionSettlement/AgentWorkbench.ActionSettlement.csproj" />
   </Folder>
   <Folder Name="/src/Core/ActionOrchestration/">
     <Project Path="src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/AgentWorkbench.ActionOrchestration.csproj" />

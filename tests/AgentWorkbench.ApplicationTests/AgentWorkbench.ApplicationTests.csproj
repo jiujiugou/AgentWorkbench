@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\src\Core\Ports\AgentWorkbench.Ports.csproj" />
     <ProjectReference Include="..\..\src\Core\Actions\AgentWorkbench.ActionGateway\AgentWorkbench.ActionGateway.csproj" />
     <ProjectReference Include="..\..\src\Core\ActionOrchestration\AgentWorkbench.ActionOrchestration\AgentWorkbench.ActionOrchestration.csproj" />
+    <ProjectReference Include="..\..\src\Core\Actions\AgentWorkbench.ActionSettlement\AgentWorkbench.ActionSettlement.csproj" />
     <ProjectReference Include="..\..\src\Domains\Procurement\AgentWorkbench.Procurement.csproj" />
     <ProjectReference Include="..\..\src\Core\Tools\AgentWorkbench.Tools.Builtin\AgentWorkbench.Tools.Builtin.csproj" />
     <ProjectReference Include="..\..\src\Domains\Erp\AgentWorkbench.Erp.csproj" />

@@ -183,6 +183,9 @@ public sealed class 模块引用门禁
            // 动作执行内核不在一次 run 的链上，但同样是底座：换动作域不改（AC-01 已证），
            // 且它实现的是 Ports 里的动作契约。按「性质」而非「目录」判，这条符合底座定义。
            || path.StartsWith("src/Core/Actions/", StringComparison.OrdinalIgnoreCase)
+           // 链外第二格（编排）与第三格（收场）同样是底座：换动作域不改，且都只依赖契约层。
+           // 收场引用编排的结果类型是底座内部的方向，不外溢到实现层。
+           || path.StartsWith("src/Core/ActionOrchestration/", StringComparison.OrdinalIgnoreCase)
            || path.Equals("src/Core/Foundation/AgentWorkbench.Shared/AgentWorkbench.Shared.csproj",
                StringComparison.OrdinalIgnoreCase)
            || path.Equals("src/Core/Knowledge/AgentWorkbench.Knowledge.Abstractions/AgentWorkbench.Knowledge.Abstractions.csproj",

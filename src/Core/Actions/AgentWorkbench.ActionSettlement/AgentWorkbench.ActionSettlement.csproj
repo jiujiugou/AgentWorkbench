@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!--
+    动作收场（链停下之后）：决定「先问对方还是先抵消」，并把它翻译成一条普通动作请求。
+
+    为什么与编排分开成两个项目：
+    编排只负责过程——顺序、交接、挂起传播、终态归并，它不判断「失败了该怎么办」；
+    收场只读编排的终态，不参与走步骤。合成一个项目会让「编排不自动补偿」这条结构事实
+    变成一句口头约定：同一个目录里既有走步骤的代码、又有抵消的代码，谁也说不清哪一行越界。
+    分开之后，门禁仍然可以对着编排的执行器说「这里不许出现补偿」，
+    同时对着本项目说「这里不许直接碰执行体」——两条都是编译期/文本级可验的。
+
+    依赖面：Core.Ports（端口）+ ActionOrchestration（只读它的结果类型）。
+    收场不引用 Domains，不认识任何业务能力名；谁被抵消由组合根的流程定义声明。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Ports\AgentWorkbench.Ports.csproj" />
+    <ProjectReference Include="..\..\ActionOrchestration\AgentWorkbench.ActionOrchestration\AgentWorkbench.ActionOrchestration.csproj" />
+  </ItemGroup>
+</Project>

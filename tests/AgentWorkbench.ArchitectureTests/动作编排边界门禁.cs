@@ -32,12 +32,24 @@ public sealed class 动作编排边界门禁
 {
     private const string WorkflowsPackage = "Microsoft.Agents.AI.Workflows";
 
+    /// <summary>走步骤的执行器。补偿禁令只对它生效：一出现补偿就是编排自己发起第二次外部写。</summary>
+    private const string OrchestratorPath =
+        "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs";
+
+    /// <summary>收场服务所在目录。它可以说补偿，但不许直接碰外部系统。</summary>
+    private const string SettlementDir = "src/Core/Actions/AgentWorkbench.ActionSettlement";
+
     /// <summary>三条不许出现在编排代码里的符号；注释里解释「为什么不用」不算违规。</summary>
     private static readonly (string Symbol, string Reason)[] ForbiddenInOrchestration =
     {
         ("workflow_steps.status", "幂等判据必须来自动作闸的 checkpoint 与 action_trace，不来自台账"),
         ("WorkflowStepStatuses", "台账状态只给人看，不许参与恢复放行"),
-        ("Compensat", "补偿是动作域定义的独立动作，编排不许自动发起（大小写不敏感，覆盖 Compensation/Compensate）"),
+        // 补偿：由动作域定义的独立动作，编排执行器不许自动发起。
+        // 2026-12-09 收窄口径：流程「定义」可以声明抵消哪一步（ActionFlow.Compensation），
+        // 收场「服务」可以把它翻译成一条动作请求（独立项目 ActionSettlement）；
+        // 唯一不许出现补偿的是<b>走步骤的执行器</b> ActionOrchestrator.cs ——
+        // 那里一出现补偿，就是编排自己在发起第二次外部写。见下方 ⑥。
+        ("Compensat", "编排执行器不许自动发起补偿（只扫 ActionOrchestrator.cs）"),
         ("ActionTraceAlternate", "不许写 action_trace 的替代品；审计只有一套"),
         ("NextStepFromModel", "顺序来自业务流程定义，不许从模型输出里读"),
     };
@@ -100,7 +112,15 @@ public sealed class 动作编排边界门禁
         {
             if (string.Equals(symbol, "Compensat", StringComparison.Ordinal))
             {
-                Assert.Equal(0, CountOccurrencesIgnoreCase(code, symbol)); // reason 见上方注释
+                // 只扫「执行器」这一个文件：定义（ActionFlow）与收场（ActionSettlement）都能说到补偿，
+                // 但发起只能有一个地方，而且不是这里。扫描器仍然要能抓到违规样本（见下方负控）。
+                var orchestrator = Path.Combine(root, OrchestratorPath);
+                var orchestratorCode = File.Exists(orchestrator)
+                    ? StripComments(File.ReadAllText(orchestrator))
+                    : "";
+                Assert.Equal(0, CountOccurrencesIgnoreCase(orchestratorCode, symbol));
+                Assert.True(CountOccurrencesIgnoreCase("// Compensation(a)", symbol) > 0,
+                    "负控：扫描器抓不到补偿字样，这条禁令就是恒真。");
             }
             else
             {
@@ -132,6 +152,34 @@ public sealed class 动作编排边界门禁
         var text = File.ReadAllText(file);
         Assert.Contains("不参与恢复放行", text);
         Assert.Contains("恢复放行由 MAF checkpoint 决定", text);
+    }
+
+    /// <summary>
+    /// 收场服务不直接碰外部系统：目录里不许出现执行体调用。
+    ///
+    /// 为什么单独立一条：收场要「抵消」，最容易的写法是 resolve 到域、直接
+    /// <c>Executor.ExecuteAsync</c>。那样抵消就绕过了五道闸、审批、幂等与审计——
+    /// 与「执行只有一条出口」直接冲突。收场只能把请求交给 <c>IActionRunSubmitter</c>。
+    ///
+    /// 注意这是文本级断言（弱一档）：守得住「有没有出现」，守不住「有没有绕路」。
+    /// </summary>
+    [Fact]
+    public void 收场服务不直接调用执行体()
+    {
+        var root = FindRepoRoot();
+        var dir = Path.Combine(root, SettlementDir);
+        Assert.True(Directory.Exists(dir), "收场目录不存在——禁令扫的是空气。");
+
+        var code = string.Join("\n", Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                     && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Select(f => StripComments(File.ReadAllText(f))));
+
+        Assert.Equal(0, CountOccurrences(code, "ExecuteAsync"));
+        Assert.Equal(0, CountOccurrences(code, "IActionExecutor"));
+
+        // 负控：同一个扫描器对违规样本必须命中，否则零命中是恒真。
+        Assert.True(CountOccurrences("await set.Executor.ExecuteAsync(spec, request, ct);", "ExecuteAsync") > 0);
     }
 
     // ── ⑥–⑦ 换域不改：编排只认识契约，不认识任何具体域 ────────────

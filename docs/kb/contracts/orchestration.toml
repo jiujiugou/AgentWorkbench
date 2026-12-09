@@ -85,7 +85,30 @@ strength = "执行器级：第二步返回失败，断言提交面只收到两�
 mutation = "在失败分支里补一次补偿动作的提交 → 提交计数变 3，用例红"
 [[contract.evidence]]
 kind = "gap"
-reason = "补偿动作本身没有定义：它是不是一种动作、走不走四道闸与审批、由谁决定发起，全无形状。这里只钉住了「编排不自动补偿」，没钉「补偿该怎么做」——那需要一个真实的撤销场景来定，不能靠猜"
+reason = "这条只钉住了「编排不自动补偿」。补偿本身的形状（是不是一种动作、走不走闸、谁发起）由 ORCH-SETTLE-001 覆盖；本条的缺口因此收窄为「编排仍不会自己发起抵消」，这是刻意的，不是欠账"
+
+[[contract]]
+id = "ORCH-SETTLE-001"
+section = "5.3"
+document = "docs/core/动作编排.md"
+statement = "链停下后只有对方明确说没做成才抵消已完成步骤；不确定时先提交一次只读查证，查证说没有才转为抵消；抵消与查证都走同一个动作提交入口（同一五道闸、同一幂等表、同一审计），抵消需人工批准；同一份流程结论反复收场只产生一条抵消动作"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionSettlement/FlowSettlementService.cs"
+impl_symbols = ["SettleAsync", "CompensateAsync", "VerifyFirstAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementTests.cs"
+cases = ["S1_第二步明确失败时补偿作为独立动作过闸并抵消第一步", "S2_补偿必须人工点头_驳回时零外部调用", "S3_第二步不确定时先查证且不补偿", "S4_声明了查证定义时提交一次只读查询", "S5_查证明确说没有时才转为补偿", "S6_同一流程重复收场只产生一条补偿动作", "S7_结案答得出两边各是什么状态", "S8_没有声明补偿时确定失败也不猜动作", "S9_查证目标有副作用时拒绝查证"]
+strength = "真闸门 + 脚本化域：抵消与查证都提交给真的 ActionRunService（五道闸、审批挂起、幂等表、审计都是真的），域的执行体按动作键返回「成功 / 明确拒绝 / 托管」三种现场。所以「补偿过闸」不是断言编排内部，而是观察真实闸门的结果：补偿先落 pending、批准后才执行、驳回时外部零调用"
+mutation = "三处实测：把「只有 Failed 才补偿」改成「非成功就补偿」→ S3/S4/S5/S9 四条红；去掉查证目标必须只读的检查 → S9 红；把补偿请求号改成每次新生成 → S6 红（两次收场产生两条抵消）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementLiveTests.cs"
+cases = ["真连_第二步被拒后补偿第一步_并答得出两边状态"]
+strength = "真连两套系统：Odoo 真建部门并批准执行，Dolibarr 用不存在的供应商真拒采购单（对方给的理由，不是我们编的），补偿挂起→批准→归档，最后按 id 回读 active=false。按真实审批节奏走了三遍 submit/approve，顺带验了挂起传播与幂等续跑"
+mutation = "把收场分支改成「非成功就补偿」→ 第一步还在等审批时就会被抵消，真连用例在 flow_suspended 处红"
+[[contract.evidence]]
+kind = "gap"
+reason = "真连用例要求两个写开关与两套凭据，缺一即返回，CI 里不执行；2026-12-09 真跑过一次（部门已归档清理），结果不进绿灯。另外「谁有权点收场」还没有入口：收场目前只有服务面与判据，没有 HTTP 端点，也没有对触发人的权限约束"
 
 [[contract]]
 id = "ORCH-UNKNOWN-001"
@@ -195,12 +218,12 @@ mutation = "给 FlowStep 加身份字段并按步切换身份 → 这条会变�
 id = "ORCH-HOST-001"
 section = "10.1"
 document = "docs/core/动作编排.md"
-statement = "编排不进入 Host 运行时，直到有第一个真实多动作流程要上线；装配时须重验动作网关的唯一副作用出口与四道闸边界"
+statement = "编排已通过工具面（run_action_flow）进入 Host，模型只能按 flowId 选流程、不能拼步骤顺序；目录项只在装配里出现的能力全部就位时才注册"
 impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/AgentWorkbench.ActionOrchestration.csproj"
 impl_symbols = []
 [[contract.evidence]]
 kind = "gap"
-reason = "未装配是刻意的：现在没有任何端点或前端能提交流程定义，装进 DI 就是死代码，还会引入「流程定义从哪来」这个没定的问题。触发条件是第一个真实多动作业务流程上线"
+reason = "工具面已装配（2026-12-09），但装配这件事本身没有独立判据：没有一条用例断言「Host 起得来时 run_action_flow 在工具白名单里、且目录项与已装动作域一致」。Gitea 只读链路与跨系统开张两条流程目前只靠各自的真连用例间接覆盖。另外面向人的流程入口（按钮/页面）还没有，只有模型路径"
 
 [[contract]]
 id = "ORCH-AC01-001"

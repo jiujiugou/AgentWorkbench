@@ -2,6 +2,7 @@ namespace AgentWorkbench.Webapi.Action;
 
 using AgentWorkbench.ActionGateway;
 using AgentWorkbench.ActionOrchestration;
+using AgentWorkbench.ActionSettlement;
 using AgentWorkbench.Dolibarr;
 using AgentWorkbench.Erp;
 using AgentWorkbench.Gitea;
@@ -164,10 +165,17 @@ public static class ActionServiceCollectionExtensions
         // 链外第二格：动作编排。与填单工具共用同一个 ActionRunService 实例——
         // 编排的每一步就是一次完整的动作闸链，不另起判定、审批、幂等或审计。
         services.AddSingleton<ActionOrchestrator>();
+        // 收场：跨系统链停下之后的「先问还是先抵」。它不发起外部调用，
+        // 只把查证 / 补偿翻成一条普通动作请求，交给同一个 IActionRunSubmitter——
+        // 于是补偿也要过五道闸，而不是编排内部的一段隐藏代码。
+        services.AddSingleton<FlowSettlementService>(sp => new FlowSettlementService(
+            sp.GetRequiredService<IActionRunSubmitter>(),
+            sp.GetRequiredService<IActionSetResolver>()));
         services.AddSingleton<IFlowCatalog>(sp => new FlowCatalog(
             sp.GetRequiredService<IActionSetResolver>().Sets,
             configuration["Actions:Gitea:DefaultOwner"] ?? "",
-            configuration["Actions:Gitea:DefaultRepo"] ?? ""));
+            configuration["Actions:Gitea:DefaultRepo"] ?? "",
+            ReadFlowSettings(configuration)));
         services.AddSingleton<IAgentToolProvider, RunFlowTool>();
         return services;
     }
@@ -358,6 +366,22 @@ public static class ActionServiceCollectionExtensions
             // 写能力默认关闭：显式配 true 才开，且开了仍要人工审批。
             AllowWrites: ReadBool(configuration["Actions:Odoo:AllowWrites"]),
             MaxReadRetries: ReadInt(configuration["Actions:Odoo:MaxReadRetries"], 2));
+    }
+
+    /// <summary>
+    /// 跨系统流程的业务参数。缺任何一项，那条流程不进目录——宁可目录里没有，
+    /// 也不要注册一条注定建不出单的流程，让模型选到它再被对方拒。
+    /// </summary>
+    private static FlowSettings? ReadFlowSettings(IConfiguration configuration)
+    {
+        var name = configuration["Flows:HrProvision:DepartmentName"];
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        return new FlowSettings(
+            DepartmentName: name,
+            SupplierId: ReadInt(configuration["Flows:HrProvision:SupplierId"], 0),
+            ProductId: ReadInt(configuration["Flows:HrProvision:ProductId"], 0));
     }
 
     private static int ReadInt(string? raw, int fallback)

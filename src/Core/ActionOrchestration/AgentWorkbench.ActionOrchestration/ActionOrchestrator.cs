@@ -43,7 +43,7 @@ public sealed class ActionOrchestrator(IActionRunSubmitter submitter)
             var request = new ActionRequest(requestId, subject, step.ActionKey, arguments, requestId);
 
             var result = await submitter.SubmitDeferredAsync(request, ct);
-            var outcome = new FlowStepOutcome(i, step.ActionKey, result);
+            var outcome = new FlowStepOutcome(i, step.ActionKey, request, result);
 
             // 挂起传播：一步在等人批，后续所有步都不能动手。整条链停在这一步。
             // 外部零调用由动作闸保证（pending 是它的返回值），这里只负责「不再提交后续」。
