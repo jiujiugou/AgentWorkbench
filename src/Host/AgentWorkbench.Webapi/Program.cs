@@ -24,6 +24,12 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// 本机凭据放 appsettings.Local.json，不进仓库（.gitignore 里有这条）。
+// 存在的理由：真连一个外部系统要 API key，把它写进 appsettings.json 就是提交机密，
+// 只靠环境变量又会让「启动一次看界面」变得需要记一串 export。
+// optional: true —— 文件不存在时行为与从前完全一致，CI 与容器里都不受影响。
+builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: false);
+
 // 日志分两层：控制台给人当场看，文件给事后查。两处用同一个模板，
 // **必须带 {Properties:j}**：业务字段（conversationId / clientMessageId / requestId）
 // 是通过 BeginScope 推上去的，模板里不渲染 Properties 就等于白推——

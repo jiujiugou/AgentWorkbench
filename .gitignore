@@ -21,6 +21,8 @@ logs/
 
 # Env / secrets
 .env
+# 本机凭据（外部系统的 API key）：只存在于这一台机器，绝不进仓库
+appsettings.Local.json
 
 # Agent local data (work logs, personal notes — never publish)
 .workbuddy/
