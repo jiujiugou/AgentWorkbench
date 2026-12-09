@@ -5,6 +5,8 @@
 path = "docs/core/动作编排.md"
 watch = [
   "src/Core/ActionOrchestration/**",                                     # 编排本身只有顺序/交接/挂起/终态四件事
+  "src/Core/Actions/AgentWorkbench.ActionSettlement/**",                  # 链停下之后的收场（先问还是先抵）
+  "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlement*.cs",
   "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/**",           # 编排的行为判据与边界约束
   "tests/AgentWorkbench.UnitTests/Domains/Procurement/**",                # 合成域：四环示范 + 多角色约束
   "tests/AgentWorkbench.ApplicationTests/ActionGateway/OrchestrationRestartTests.cs",  # 跨进程恢复
@@ -19,6 +21,11 @@ symbols = ["Handoff", "FlowStep", "ActionFlow", "FlowStepOutcome", "FlowStates",
 type = "source"
 path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
 symbols = ["ActionOrchestrator", "SubmitAsync"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Actions/AgentWorkbench.ActionSettlement/FlowSettlementService.cs"
+symbols = ["FlowSettlementService", "SettleAsync", "CompensateAsync", "VerifyFirstAsync", "SettlementDecisions", "FlowSettlementResult"]
 
 [[documents.evidence]]
 type = "source"
@@ -45,6 +52,16 @@ path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.
 type = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/OrchestrationRestartTests.cs"
 
+# 收场：确定失败才抵消、不确定先查证、抵消走同一闸门、同号只一条、结案答两边
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementTests.cs"
+
+# 跨系统两步的真连验收（人工开关，CI 里不跑）
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementLiveTests.cs"
+
 [[documents.fact]]
 claim = "执行器行为判据 12 条（三步全成、第二个域换域驱动、挂起零提交、失败不补偿、回放恢复、请求号来源、顺序不可改、三个构造守卫、取消零提交、未知状态停链）"
 check = "test-count"
@@ -62,3 +79,15 @@ claim = "合成采购域的四环流程判据 8 条（两次批准走完、挂�
 check = "test-count"
 path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.cs"
 expect = 8
+
+[[documents.fact]]
+claim = "收场判据 9 条（确定失败才抵消、抵消需人点头、不确定先查证、查证说没有才转抵消、同号只一条、结案答两边、无补偿不猜、查证目标只读）"
+check = "test-count"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementTests.cs"
+expect = 9
+
+[[documents.fact]]
+claim = "跨系统收场真连判据 1 条（Odoo 建部门 / Dolibarr 真拒 / 补偿归档 / 按 id 回读 active=false）"
+check = "test-count"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementLiveTests.cs"
+expect = 1

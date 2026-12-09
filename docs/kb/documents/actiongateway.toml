@@ -119,3 +119,10 @@ check = "json"
 path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
 json_path = "Actions:Gitea:AllowWrites"
 expect = false
+
+[[documents.fact]]
+claim = "跨系统流程的业务参数默认留空：没配齐时那条流程不进目录，避免注册一条注定建不出单的流程"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Flows:HrProvision:DepartmentName"
+expect = ""
