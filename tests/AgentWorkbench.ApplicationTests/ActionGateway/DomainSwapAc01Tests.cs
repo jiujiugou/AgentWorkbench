@@ -12,6 +12,7 @@ namespace AgentWorkbench.ApplicationTests.ActionGateway;
 /// 「底座 diff 为空」在测试里用 src/Core 全量源码哈希快照前后比对实现，等价于 git diff src/Core 为空，
 /// 且不依赖测试机上有没有 git；人工复核仍可用 git diff src/Core。
 /// </summary>
+[Collection(SourceScanCollection.Name)]
 public sealed class DomainSwapAc01Tests
 {
     private const string CoreDir = "src/Core";
@@ -41,6 +42,13 @@ public sealed class DomainSwapAc01Tests
 
         // 扫描器非恒真自证：临时往 src/Core 写一个探针文件，快照必须变；删掉后必须还原。
         var probePath = Path.Combine(coreDir, "__ac01_snapshot_probe.cs");
+
+        // 上一轮若在 finally 里删探针时被判权限拒绝，文件会留在 src/Core，让下一条用例
+        // 在下面那句断言上直接红——一次偶发失败会把门禁永久污染。只清自己留下的那一份
+        // （内容逐字匹配），别人的文件照样断言，不放过真正多出来的源文件。
+        if (File.Exists(probePath) && File.ReadAllText(probePath) == "// probe\n")
+            File.Delete(probePath);
+
         Assert.False(File.Exists(probePath));
         try
         {

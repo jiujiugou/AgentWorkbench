@@ -14,6 +14,7 @@ namespace AgentWorkbench.ApplicationTests.ActionGateway;
 /// 每条断言都指向「目录能不能被列举 / 够不够格暴露给模型 / 会不会把业务词带进底座」。
 /// 负控路径见 docs/设计/M2-真实ERPNext只读接入设计.md §12 与本轮负控自证报告。
 /// </summary>
+[Collection(SourceScanCollection.Name)]
 public sealed class CapabilityDirectoryTests
 {
     // C1：目录必须能列出全部能力。只有 FindAsync 而列不出全部，第 4 步（暴露给 Agent）永远做不了。

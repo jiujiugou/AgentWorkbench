@@ -69,9 +69,26 @@ step_test() {
   local log dir
   log="$(mktemp)"
   dir="$(mktemp -d)"
+  # mktemp 在 Windows 上可能返回 `C:\Users\...` 形式；bash 的 glob 认不出反斜杠路径，
+  # 于是下面 compgen / cat 静默取不到文件，报成「测试根本没跑起来」——而其实四个工程都跑完了。
+  # 统一转成 POSIX 形式再交给 glob；没有 cygpath 的环境（Linux/macOS）原样返回。
+  dir="$(cygpath -u "$dir" 2>/dev/null || printf '%s' "$dir")"
 
-  dotnet test AgentWorkbench.slnx --no-restore --no-build \
-    --logger trx --results-directory "$dir" >"$log" 2>&1 || true
+  # 逐工程跑，不跑解决方案级并行：
+  #   - DomainSwapAc01Tests 会临时往 src/Core 写一个探针文件做「快照非恒真」自证，
+  #     而 ArchitectureTests 正好在扫 src/ 源码——两边并行时门禁会扫到那个探针，
+  #     表现为四条结构门禁莫名变红（单跑任一工程都是绿的）。
+  #   - 四个工程还共用 %TEMP% 下的 SQLite 临时库，并行时会互相抢锁。
+  # 串行的代价是几十秒，换来的是红灯可信：红就是红，不是「撞上了」。
+  local project
+  for project in \
+    tests/AgentWorkbench.ArchitectureTests/AgentWorkbench.ArchitectureTests.csproj \
+    tests/AgentWorkbench.UnitTests/AgentWorkbench.UnitTests.csproj \
+    tests/AgentWorkbench.ApplicationTests/AgentWorkbench.ApplicationTests.csproj \
+    tests/AgentWorkbench.EndToEndTests/AgentWorkbench.EndToEndTests.csproj; do
+    dotnet test "$project" --no-restore --no-build \
+      --logger trx --results-directory "$dir" >>"$log" 2>&1 || true
+  done
 
   if ! compgen -G "$dir/*.trx" >/dev/null; then
     tail -15 "$log" | sed 's/^/  /'
