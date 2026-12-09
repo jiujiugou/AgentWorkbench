@@ -17,8 +17,31 @@ namespace AgentWorkbench.ActionOrchestration;
 /// 不在编排自己的内存或状态表里——台账被当成判据是这一格最容易犯的错。
 /// </para>
 /// </summary>
-public sealed class ActionOrchestrator(IActionRunSubmitter submitter)
+public sealed class ActionOrchestrator(
+    IActionRunSubmitter submitter,
+    IFlowAuditStore? flowAudit = null)
 {
+    /// <summary>
+    /// 链级审计只记、不读回：终态确定后落一行索引（P03）。
+    /// 它不参与「下一步做什么」的任何判断——那份判据始终在动作闸。
+    /// 审计写失败不影响流程结论（外部副作用已经发生，不能因为记账失败否认它）；
+    /// 与动作审计不同，链级索引是事后追溯用，缺一行不撤销任何已做的动作。
+    /// </summary>
+    private async ValueTask<FlowResult> RecordAsync(FlowResult result, CancellationToken ct)
+    {
+        if (flowAudit is null) return result;
+        var steps = result.Completed
+            .Concat(result.Stopped is null ? [] : [result.Stopped])
+            .Select(o => new FlowAuditStep(
+                o.Index, o.ActionKey, o.Request.RequestId, o.Result.Status, o.Result.ExternalId,
+                o.Request.Arguments.ValueKind == System.Text.Json.JsonValueKind.Undefined
+                    ? "{}" : o.Request.Arguments.GetRawText()))
+            .ToArray();
+        await flowAudit.SaveAsync(new FlowAuditRecord(
+            result.FlowId, result.State, steps, null, DateTimeOffset.UtcNow.ToString("O")), ct);
+        return result;
+    }
+
     /// <summary>
     /// 驱动一次流程。返回流程级终态。
     /// <paramref name="subject"/> 由宿主作用域提供，编排不猜身份。
@@ -48,13 +71,13 @@ public sealed class ActionOrchestrator(IActionRunSubmitter submitter)
             // 挂起传播：一步在等人批，后续所有步都不能动手。整条链停在这一步。
             // 外部零调用由动作闸保证（pending 是它的返回值），这里只负责「不再提交后续」。
             if (string.Equals(result.Status, ActionStatuses.Pending, StringComparison.Ordinal))
-                return new FlowResult(flow.FlowId, FlowStates.Suspended, completed, outcome);
+                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Suspended, completed, outcome), ct);
 
             // 托管：这一步已经碰过对方系统，但不知道成没成。整条链停在这里，且不能归成 failed——
             // 上游看到 failed 会重试，而重试正是托管要防的那件事。
             // 编排仍然不判断「该不该补偿」：那是域的事，由人发起（§5.3）。
             if (string.Equals(result.Status, ActionStatuses.Escrowed, StringComparison.Ordinal))
-                return new FlowResult(flow.FlowId, FlowStates.Escrowed, completed, outcome);
+                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Escrowed, completed, outcome), ct);
 
             // 除挂起外，只有「成功」才算这一步成了——这是 fail-closed，不是逐个枚举状态。
             // 拒绝与失败走同一出口（§5.2）：编排不解读业务错误的含义，区别留在 ActionResult 里。
@@ -63,13 +86,13 @@ public sealed class ActionOrchestrator(IActionRunSubmitter submitter)
             // 也别指望这里补一次「抵消」：补偿是对对方系统的又一次写，
             // 必须由动作域定义成独立动作、走它自己的五道闸与审批、由人决定发起（§5.3）。
             if (!string.Equals(result.Status, ActionStatuses.Succeeded, StringComparison.Ordinal))
-                return new FlowResult(flow.FlowId, FlowStates.Failed, completed, outcome);
+                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Failed, completed, outcome), ct);
 
             // 成功：把这一步在对方系统里的外部单号交给下一步。交接只传通用两样，不读业务字段。
             completed.Add(outcome);
             handoff = new Handoff(result.ExternalId, result.Data);
         }
 
-        return new FlowResult(flow.FlowId, FlowStates.Completed, completed, null);
+        return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Completed, completed, null), ct);
     }
 }

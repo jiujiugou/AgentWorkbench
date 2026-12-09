@@ -1,6 +1,8 @@
 # P06 `Draft` 原语的口径冲突：到底有没有外部记录
 
-**状态**：已知缺陷
+**状态**：已关闭
+
+**解决**：补第五原语 `Stage`（外部草稿），不重定义 `Draft`。`Draft` 保留“本地提案、零外部记录”的原义，假域装置不动；Dolibarr 的 `OrderCreate` / `ReceptionCreate` 改标 `Stage`——它们真在对方建草稿单，标 `Draft` 才是名不副实。底座仍只透传原语，不据此决策。判据：`ActionPrimitiveTests` P06-1/2/3；负控实测把 `OrderCreate` 改回 `Draft` → P06-2 红，恢复转绿。正本 §4.9、§4.11、§5.5 已校准。
 - 登记：2026-12-09
 - 来源：`docs/产品目标与范围.md` §4.9；B1
 

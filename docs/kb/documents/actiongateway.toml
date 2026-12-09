@@ -67,6 +67,14 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/CapabilityDirectoryT
 type = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/DomainSwapAc01Tests.cs"
 
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Domains/Dolibarr/ActionPrimitiveTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionLevelQueryTests.cs"
+
 # 变异测试查出的零覆盖读口与执行期分叉补测（不属于 S 系列）
 [[documents.evidence]]
 type = "test"

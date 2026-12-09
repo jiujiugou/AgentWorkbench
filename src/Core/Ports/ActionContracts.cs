@@ -11,7 +11,7 @@ namespace AgentWorkbench.Ports;
 /// <param name="ActionKey">动作域内唯一标识，底座只当字符串比较。</param>
 /// <param name="SchemaId">指向动作域提供的 JSON Schema；第 1 道校验用它判参数是否合法。</param>
 /// <param name="SideEffecting">true = 有外部副作用，必须登记幂等键；<b>不再决定是否审批</b>。</param>
-/// <param name="Primitive">取自 <see cref="ActionPrimitives"/> 的四个原语之一。</param>
+/// <param name="Primitive">取自 <see cref="ActionPrimitives"/> 的五个原语之一。</param>
 public sealed record ActionSpec(
     string ActionKey,
     string SchemaId,
@@ -61,6 +61,27 @@ public sealed record ActionSpec(
     /// 底座对未声明的动作不授予任何自动能力。
     /// </summary>
     public string RecallMode { get; init; } = RecallModes.Unspecified;
+
+    /// <summary>
+    /// 动作级回查声明：这个写动作超时后该用哪个动作键查证，以及业务键怎么从原请求取。
+    /// <c>null</c> = 未声明，由域级 <c>IActionSet.QuerySpec</c> 兜底（老域兼容）；
+    /// 声明了就必须在本域 Specs 里找得到、且是只读动作，否则查证阶段直接拒绝——
+    /// 「声明了却找不到」是配置错，不能悄悄回落到域级默认去问另一张单。
+    /// <para>
+    /// 为什么键在动作上、不在域上：同一个域里不同写动作的业务键不同
+    /// （采购单按 order_id、收货单按 reception_id），域级一个 QuerySpec 表达不了。
+    /// 底座只把这里当字符串解析、透传，不猜键、不解释参数。
+    /// </para>
+    /// </summary>
+    public string? QueryKey { get; init; }
+
+    /// <summary>
+    /// 查证参数构造函数：从原写请求构造查证请求的参数。域提供、底座调用，
+    /// 底座不理解字段含义——「采购单的 order_id / 收货单的 reception_id 填到哪」是业务语义。
+    /// <c>null</c> 表示参数原样透传（老域行为，如按 request_id 查的假件）。
+    /// 与 <see cref="QueryKey"/> 配套：只声明键名却不给参数映射，查证仍会问错字段。
+    /// </summary>
+    public Func<ActionRequest, JsonElement>? QueryArguments { get; init; }
 }
 
 /// <summary>
@@ -107,15 +128,28 @@ public static class RiskLevels
     public const string Critical = "critical";
 }
 
-/// <summary>四个原语。动作类型，不是一次 run 的动作清单（后者见 M1 设计 §10 待确认 3）。</summary>
+/// <summary>五个原语。动作类型，不是一次 run 的动作清单（后者见 M1 设计 §10 待确认 3）。</summary>
+/// <remarks>
+/// <para><see cref="Draft"/> 是<b>本地提案</b>：只在我们的系统里落一条意图，对方系统零记录。
+/// <see cref="Stage"/> 是<b>外部草稿</b>：对方系统里真的多一条未生效的记录（草稿单、待提交对象）。
+/// 两者不能合并——合并后「审批前零外部调用」就没有可判的原语名，只能靠各域自己写文档声明，而文档会漂。</para>
+/// <para>第五个原语只由域声明，底座仍然不理解内容：它不据此决定审批、权限或能否执行，
+/// 只在目录里透传、在审计里留痕。判定仍看 <see cref="ActionSpec.SideEffecting"/> 与域给的结论。</para>
+/// </remarks>
 public static class ActionPrimitives
 {
     public const string Query = "Query";
+
+    /// <summary>本地提案：零外部记录。</summary>
     public const string Draft = "Draft";
+
+    /// <summary>外部草稿：对方系统里留下未生效记录；有外部副作用，须按域声明审批。</summary>
+    public const string Stage = "Stage";
+
     public const string Submit = "Submit";
     public const string Cancel = "Cancel";
 
-    public static readonly IReadOnlyList<string> All = [Query, Draft, Submit, Cancel];
+    public static readonly IReadOnlyList<string> All = [Query, Draft, Stage, Submit, Cancel];
 }
 
 /// <summary>

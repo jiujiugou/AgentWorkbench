@@ -19,12 +19,12 @@ public sealed class DolibarrDomainTests
     // ── ① 规格目录 ────────────────────────────────────────────────
 
     [Fact]
-    public async Task 规格目录七条且键互不重复()
+    public async Task 规格目录八条且键互不重复()
     {
         var all = await new DolibarrActionSpecRegistry().ListAsync(default);
 
-        Assert.Equal(7, all.Count);
-        Assert.Equal(7, all.Select(s => s.ActionKey).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(8, all.Count);
+        Assert.Equal(8, all.Select(s => s.ActionKey).Distinct(StringComparer.Ordinal).Count());
         Assert.All(all, s => Assert.StartsWith("dolibarr", s.SchemaId, StringComparison.Ordinal));
     }
 

@@ -1,6 +1,7 @@
 namespace AgentWorkbench.Webapi.Api;
 
 using System.Text.Json;
+using AgentWorkbench.ActionSettlement;
 using AgentWorkbench.Ports;
 using AgentWorkbench.Webapi.Action;
 using AgentWorkbench.Webapi.Shared;
@@ -25,6 +26,8 @@ public sealed class ActionsController : ControllerBase
     private readonly IActionHistoryQuery _history;
     private readonly IActionSetResolver _resolver;
     private readonly IEscrowExit _escrows;
+    private readonly IFlowAuditStore? _flowAudit;
+    private readonly FlowSettlementGate? _settlements;
 
     public ActionsController(
         IActionRunAdmin service,
@@ -32,7 +35,9 @@ public sealed class ActionsController : ControllerBase
         IActionSubjectProvider subjects,
         IActionHistoryQuery history,
         IActionSetResolver resolver,
-        IEscrowExit escrows)
+        IEscrowExit escrows,
+        IFlowAuditStore? flowAudit = null,
+        FlowSettlementGate? settlements = null)
     {
         _service = service;
         _store = store;
@@ -40,6 +45,8 @@ public sealed class ActionsController : ControllerBase
         _history = history;
         _resolver = resolver;
         _escrows = escrows;
+        _flowAudit = flowAudit;
+        _settlements = settlements;
     }
 
     /// <summary>
@@ -232,6 +239,64 @@ public sealed class ActionsController : ControllerBase
             // 允许的结束动作：单点来自底座规则，不在前端复制一份。
             outcomes = EscrowOutcomes.AllowedFor(row.RecallMode),
         }));
+    }
+
+    /// <summary>
+    /// 链级审计（P03）：按流程号取回一条跨系统链走过的步骤与终态。
+    /// <para>只读索引——不启动 run、不执行动作、也不作为任何执行判据；每一步的五字段仍按 requestId 走 /{requestId}/audit。</para>
+    /// </summary>
+    [HttpGet("flows/{flowId}")]
+    [Authorize(Roles = "owner")]
+    public async Task<IActionResult> Flow(string flowId, CancellationToken cancellationToken)
+    {
+        var record = _flowAudit is null ? null : await _flowAudit.LoadAsync(flowId, cancellationToken);
+        return record is null
+            ? NotFound(new { code = FlowSettlementGate.FlowNotFound, flowId })
+            : Ok(new
+            {
+                flowId = record.FlowId,
+                state = record.State,
+                settlementDecision = record.SettlementDecision,
+                at = record.At,
+                steps = record.Steps.Select(s => new
+                {
+                    index = s.Index,
+                    actionKey = s.ActionKey,
+                    requestId = s.RequestId,
+                    status = s.Status,
+                    externalId = s.ExternalId,
+                }),
+            });
+    }
+
+    /// <summary>
+    /// 发起一次收场（P01）。仅 owner；主体来自登录态，不接受请求体提供的名字。
+    /// 补偿仍作为独立动作走五道闸，可能挂起等审批——这里只是发起，不替人点头。
+    /// 重复发起以 (flowId, 收场类型) 派生稳定请求号，动作闸的幂等保证只一条补偿。
+    /// </summary>
+    [HttpPost("flows/{flowId}/settle")]
+    [Authorize(Roles = "owner")]
+    public async Task<IActionResult> SettleFlow(string flowId, CancellationToken cancellationToken)
+    {
+        if (_settlements is null)
+            return NotFound(new { code = FlowSettlementGate.FlowNotFound, flowId });
+        var (_, userId) = User.Owner();
+        var subject = _subjects.CurrentSubject ?? userId;
+        var result = await _settlements.SettleAsync(
+            flowId, subject, kind => $"settle::{flowId}::{kind}", cancellationToken);
+
+        return result.RejectionCode switch
+        {
+            FlowSettlementGate.FlowNotFound => NotFound(new { code = result.RejectionCode, flowId }),
+            FlowSettlementGate.Forbidden => Forbid(),
+            _ => Ok(new
+            {
+                flowId = result.Settled!.FlowId,
+                decision = result.Settled.Decision,
+                reason = result.Settled.Reason,
+                compensationRequestId = result.Settled.Compensation?.Result.RequestId,
+            }),
+        };
     }
 
     /// <summary>

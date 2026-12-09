@@ -78,7 +78,8 @@ public static class GiteaActionSpecs
         => All.FirstOrDefault(s => string.Equals(s.ActionKey, actionKey, StringComparison.Ordinal));
 
     public static bool IsWrite(ActionSpec spec)
-        => spec.SideEffecting || spec.Primitive is ActionPrimitives.Draft or ActionPrimitives.Submit or ActionPrimitives.Cancel;
+        => spec.SideEffecting || spec.Primitive is ActionPrimitives.Draft or ActionPrimitives.Stage
+                              or ActionPrimitives.Submit or ActionPrimitives.Cancel;
 }
 
 /// <summary>能力目录注册表：Find 供网关，List 供工具面（第 4 步）。</summary>

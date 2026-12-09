@@ -62,6 +62,11 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementTests.
 type = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementLiveTests.cs"
 
+# 链级审计落库 + 收场入口权限（P01/P03）
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowAuditAndSettlementGateTests.cs"
+
 [[documents.fact]]
 claim = "执行器行为判据 12 条（三步全成、第二个域换域驱动、挂起零提交、失败不补偿、回放恢复、请求号来源、顺序不可改、三个构造守卫、取消零提交、未知状态停链）"
 check = "test-count"

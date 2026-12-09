@@ -86,6 +86,9 @@ public static class ActionServiceCollectionExtensions
             services.AddSingleton<IAuditQuery>(sp => sp.GetRequiredService<SqliteTraceStore>());
             // 追溯页的列表入口：只读，与 IAuditQuery 同源（都读 action_trace），不启动任何东西。
             services.AddSingleton<IActionHistoryQuery>(sp => sp.GetRequiredService<SqliteTraceStore>());
+            // 链级审计：与动作审计同库，但单独一类——只读索引，不进执行状态机。
+            services.AddSingleton<SqliteFlowAuditStore>();
+            services.AddSingleton<IFlowAuditStore>(sp => sp.GetRequiredService<SqliteFlowAuditStore>());
         }
         else
         {
@@ -96,6 +99,7 @@ public static class ActionServiceCollectionExtensions
             services.AddSingleton<ITraceSink>(sp => sp.GetRequiredService<InMemoryTraceStore>());
             services.AddSingleton<IAuditQuery>(sp => sp.GetRequiredService<InMemoryTraceStore>());
             services.AddSingleton<IActionHistoryQuery>(sp => sp.GetRequiredService<InMemoryTraceStore>());
+            services.AddSingleton<IFlowAuditStore, InMemoryFlowAuditStore>();
         }
 
         // 域解析表：装配期从各域自己的 Specs 建 actionKey → 域 的映射。
@@ -164,13 +168,28 @@ public static class ActionServiceCollectionExtensions
 
         // 链外第二格：动作编排。与填单工具共用同一个 ActionRunService 实例——
         // 编排的每一步就是一次完整的动作闸链，不另起判定、审批、幂等或审计。
-        services.AddSingleton<ActionOrchestrator>();
+        services.AddSingleton<ActionOrchestrator>(sp => new ActionOrchestrator(
+            sp.GetRequiredService<IActionRunSubmitter>(),
+            sp.GetRequiredService<IFlowAuditStore>()));
         // 收场：跨系统链停下之后的「先问还是先抵」。它不发起外部调用，
         // 只把查证 / 补偿翻成一条普通动作请求，交给同一个 IActionRunSubmitter——
         // 于是补偿也要过五道闸，而不是编排内部的一段隐藏代码。
         services.AddSingleton<FlowSettlementService>(sp => new FlowSettlementService(
             sp.GetRequiredService<IActionRunSubmitter>(),
             sp.GetRequiredService<IActionSetResolver>()));
+        // 收场入口（P01）：从链级审计取回一条链，按权限委托决定是否允许发起；
+        // 补偿与查证仍由 FlowSettlementService 走同一个动作闸，这里不新增执行路径。
+        services.AddSingleton<FlowSettlementGate>(sp => new FlowSettlementGate(
+            sp.GetRequiredService<IFlowAuditStore>(),
+            sp.GetRequiredService<FlowSettlementService>(),
+            (_, flowId) =>
+            {
+                var catalog = sp.GetRequiredService<IFlowCatalog>();
+                if (!catalog.TryGet(flowId, out var flow))
+                    throw new KeyNotFoundException(flowId);
+                return flow;
+            }));
+
         services.AddSingleton<IFlowCatalog>(sp => new FlowCatalog(
             sp.GetRequiredService<IActionSetResolver>().Sets,
             configuration["Actions:Gitea:DefaultOwner"] ?? "",

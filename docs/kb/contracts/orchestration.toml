@@ -107,8 +107,31 @@ cases = ["真连_第二步被拒后补偿第一步_并答得出两边状态"]
 strength = "真连两套系统：Odoo 真建部门并批准执行，Dolibarr 用不存在的供应商真拒采购单（对方给的理由，不是我们编的），补偿挂起→批准→归档，最后按 id 回读 active=false。按真实审批节奏走了三遍 submit/approve，顺带验了挂起传播与幂等续跑"
 mutation = "把收场分支改成「非成功就补偿」→ 第一步还在等审批时就会被抵消，真连用例在 flow_suspended 处红"
 [[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowAuditAndSettlementGateTests.cs"
+cases = ["P01_1_无权限主体发起收场时拒绝且零动作提交", "P01_2_有权限主体发起收场时抵消作为独立动作提交", "P01_3_重复发起同号收场只产生一条补偿动作"]
+strength = "入口级：从链级审计只读重建一份流程现场，注入 authorizer 决定谁能发起；拒绝臂断言动作提交面零调用，允许臂断言抵消作为独立动作提交并挂起等审批，重复臂用稳定请求号模拟幂等"
+mutation = "把 Gate 的 authorizer 改成恒 true → P01_1 红（2026-12-09 变异实测）；去掉 requestIdFor 的稳定性 → P01_3 红"
+[[contract.evidence]]
 kind = "gap"
-reason = "真连用例要求两个写开关与两套凭据，缺一即返回，CI 里不执行；2026-12-09 真跑过一次（部门已归档清理），结果不进绿灯。另外「谁有权点收场」还没有入口：收场目前只有服务面与判据，没有 HTTP 端点，也没有对触发人的权限约束"
+reason = "真连用例要求两个写开关与两套凭据，缺一即返回，CI 里不执行；2026-12-09 真跑过一次（部门已归档清理），结果不进绿灯。HTTP 入口的权限目前只到 owner 角色，更细的「必须是原发起人」由宿主注入 authorizer 支持但未接真实身份映射"
+
+[[contract]]
+id = "ORCH-FLOWAUDIT-001"
+section = "7.1"
+document = "docs/core/动作编排.md"
+statement = "跨系统链的终态落一份只读链级记录，按流程号或任一请求号可反查步骤序与终态，重启后仍可查；链级记录不作为执行判据"
+impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
+impl_symbols = ["RecordAsync", "SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowAuditAndSettlementGateTests.cs"
+cases = ["P03_1_编排终态落链级记录且能按请求号反查"]
+strength = "编排级：真 ActionOrchestrator 注入内存链级存储，终态后按流程号与请求号各查一次，断言步骤序、动作键与请求号逐字对得上"
+mutation = "去掉 SubmitAsync 四个返回点的 RecordAsync 调用 → 本条红（record 为 null）"
+[[contract.evidence]]
+kind = "gap"
+reason = "只验了内存实现的反查；SQLite 落库与跨进程重启后的可读性由存储层判据覆盖，未在编排级真跑"
 
 [[contract]]
 id = "ORCH-UNKNOWN-001"

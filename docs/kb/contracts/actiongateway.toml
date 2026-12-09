@@ -52,6 +52,20 @@ strength = "模块级：与生产工厂同一份 GateAsync（TestHarness 走解�
 mutation = "把 SubmitWithPolicyAsync 里 `case PolicyOutcomes.Weak: escalated = true` 改成 false → P3/P9 红其余 7 绿（2026-12-04 变异实测）；outcome 字符串映射改坏不变红——escalation 由 switch 决定，说明轨迹文案不是判据所在"
 
 [[contract]]
+id = "ACT-PRIMITIVE-001"
+section = "2.1"
+document = "docs/core/动作闸.md"
+statement = "五个动作原语中 Draft 是本地提案（零外部记录），Stage 是外部草稿（对方系统留单）；两者不可混用，原语只透传与留痕，不决定放行"
+impl_path = "src/Core/Ports/ActionContracts.cs"
+impl_symbols = ["ActionPrimitives", "Stage"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Domains/Dolibarr/ActionPrimitiveTests.cs"
+cases = ["P06_1_本地提案零外部记录", "P06_2_外部草稿在对方系统留下单据", "P06_3_五原语名单本身不混同"]
+strength = "域级 + 协议级替身：Draft 臂用假 ERP 执行体断言零外部单号且单据计数为零；Stage 臂用 Dolibarr 的 IDolibarrTransport 替身，断言 POST 真发出去且拿到对方回的单号。判的是两件可观察的事，不是 spec 字段自查"
+mutation = "把 DolibarrActionSpecs.OrderCreate 的 Primitive 从 Stage 改回 Draft → P06_2 红（2026-12-09 变异实测）；把 InMemoryFakeErp.DoDraft 改成生成单号 → P06_1 红"
+
+[[contract]]
 id = "ACT-APPROVAL-001"
 section = "2.2"
 document = "docs/core/动作闸.md"
@@ -129,9 +143,9 @@ mutation = "把 Canonicalize 的 OrderBy 去掉 → 键序那条红；字符串�
 id = "ACT-RECOVERY-001"
 section = "2.5"
 document = "docs/core/动作闸.md"
-statement = "超时或状态未知时只按业务键查证，写动作不得重放；对方明确拒绝时不触发查证"
+statement = "超时或状态未知时只按业务键查证，写动作不得重放；回查口按动作声明（QueryKey + 域给的 QueryArguments），声明的键找不到或非只读时落托管、不回落域级默认；对方明确拒绝时不触发查证"
 impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
-impl_symbols = ["ExecuteAsync"]
+impl_symbols = ["ExecuteAsync", "ResolveQuerySpecAsync"]
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionRunSuccessTests.cs"
@@ -144,6 +158,12 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutReconciliatio
 cases = ["传输故障后只查证不重放写动作", "对方明确拒绝不触发查证"]
 strength = "真 MCP 执行体路径 + 计数桩：证明「传输故障 → 未知 → 查证」这条分支在真连链路上可达，且明确拒绝不走查证"
 mutation = "去掉传输故障到未知的归类，或把所有失败都归为未知 → 两条用例分别变红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionLevelQueryTests.cs"
+cases = ["P04_1_每个写动作声明自己的只读回查口", "P04_2_对方明确说没有时判失败而不是托管", "P04_3_超时后按动作声明的回查口查证且写动作零重放"]
+strength = "协议级替身 + 真 ActionRunService：Dolibarr 四个写动作各自声明 QueryKey；回查 404 判失败、问不出落托管；校验超时后 POST 一次、GET 一次，证明查证用的是动作声明的读口而非重放写"
+mutation = "删掉 ReceptionCreate 的 QueryKey 或把 ResolveQuerySpecAsync 改成恒用 set.QuerySpec → P04_1 红（2026-12-09 实测前者）；把 404 改成返回 Unknown → P04_2 红"
 
 [[contract]]
 id = "ACT-SUBJECT-001"
@@ -176,7 +196,7 @@ mutation = "把 GateAsync 的 `FromActionSet(set, _trace)` 改回 `FromActionSet
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TwoBusinessSystemsTests.cs"
 cases = ["两个业务体系的动作键合表不冲突且归属唯一", "未配凭据时两域的能力清单照常可见", "能力清单同时列出采购与人事业两家的动作键", "配置写两个域名时组合根装出两个域且顺序与声明一致", "配置里写不认识域名时宿主当场起不来并列出可选值", "不写ActionSets时退回单域配置", "未配凭据时两个域的写动作都零外呼且码可区分"]
-strength = "不用测试替身：Dolibarr 七键与 OdooHr 三键是两域自己的真 Specs，装配走的是生产用的 BuildActionSet + ActionSetRegistry。断言的是「真清单合表不冲突、归属唯一、未装域解析不到」，以及组合根的真配置路径——域名写错必须当场起不来（静默退回会被掩盖成运行时 unknown_action）。变异实测两条：删掉 BuildActionSet 的 OdooHr 分支 → 组合根那条红；把工具描述改回只读 Sets[0] → 能力清单那条红（2026-12-09）"
+strength = "不用测试替身：Dolibarr 八键与 OdooHr 三键是两域自己的真 Specs，装配走的是生产用的 BuildActionSet + ActionSetRegistry。断言的是「真清单合表不冲突、归属唯一、未装域解析不到」，以及组合根的真配置路径——域名写错必须当场起不来（静默退回会被掩盖成运行时 unknown_action）。变异实测两条：删掉 BuildActionSet 的 OdooHr 分支 → 组合根那条红；把工具描述改回只读 Sets[0] → 能力清单那条红（2026-12-09）"
 [[contract.evidence]]
 kind = "gap"
 reason = "真连双活（两套真系统同时在线、各打各的）只有人工开关用例：TwoLiveDomainsTests（Gitea + Dolibarr）与 TwoBusinessSystemsTests 的真连用例都要求 AW_*_RUN_LIVE=1，CI 里直接返回，等于没跑。结构层与配置层已由上面的替身/真清单用例守住，缺的只是「两套真系统同进程」这一次实测，且它靠人手动跑、不进绿灯"

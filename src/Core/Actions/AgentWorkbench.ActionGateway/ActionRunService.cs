@@ -236,7 +236,34 @@ public sealed class ActionRunService : IActionRunAdmin
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.UnknownAction);
         }
 
-        return await set.Executor.ExecuteAsync(set.QuerySpec, request, ct);
+        // 按原动作解析：扫尾手里是写请求（如 reception.create），要查的是它自己声明的读口。
+        var written = await set.Specs.FindAsync(request.ActionKey, ct);
+        var query = await ResolveQuerySpecAsync(set, written, ct);
+        if (query is null)
+            return ActionResults.Escrow(request.RequestId, ActionRejectionCodes.VerificationUnavailable);
+
+        return await set.Executor.ExecuteAsync(query, request, ct);
+    }
+
+    /// <summary>
+    /// 解析查证规格：动作级 <see cref="ActionSpec.QueryKey"/> 优先，且必须从<b>同一个域</b>解析。
+    /// 没声明才回落域级 <see cref="IActionSet.QuerySpec"/>（老域兼容）。声明了却在目录里找不到，
+    /// 是配置错——直接返回 null 让调用方落托管，绝不悄悄回落默认问另一张单。
+    /// </summary>
+    private static async ValueTask<ActionSpec?> ResolveQuerySpecAsync(
+        IActionSet set, ActionSpec? written, CancellationToken ct)
+    {
+        if (written?.QueryKey is { Length: > 0 } key)
+        {
+            var declared = await set.Specs.FindAsync(key, ct);
+            if (declared is null || declared.SideEffecting ||
+                !string.Equals(declared.Primitive, ActionPrimitives.Query, StringComparison.Ordinal))
+                return null;
+            return declared;
+        }
+
+        // 动作没声明回查口时用域级兜底：这是老域的行为，不追究它是否只读（由域自己负责）。
+        return set.QuerySpec;
     }
 
     /// <summary>人工拒绝：零外部调用直接进终态。</summary>
@@ -369,26 +396,36 @@ public sealed class ActionRunService : IActionRunAdmin
         // 调用方看到就会重做，副作用可能因此发生第二次。这一格是本轮修的缺陷本身。
         if (result.Status is ActionStatuses.Unknown or ActionStatuses.Timeout)
         {
-            var verified = await set.Executor.ExecuteAsync(set.QuerySpec, request, ct);
-            result = verified.Status switch
+            // 用这个写动作自己声明的回查口（P04）：同一个域、按动作键解析。声明了却解析不到
+            // 就落托管——问不出结论不能当成「确定没成」，也不能回落域级去问另一张单。
+            var query = await ResolveQuerySpecAsync(set, spec, ct);
+            if (query is null)
             {
-                // 查到了，对方确实做过这次写。
-                ActionStatuses.Succeeded => new ActionResult(
-                    request.RequestId,
-                    ActionStatuses.Succeeded,
-                    ActionSuccessCodes.VerifiedByQuery,
-                    verified.ExternalId,
-                    null,
-                    verified.Data),
+                result = ActionResults.Escrow(request.RequestId, ActionRejectionCodes.VerificationUnavailable);
+            }
+            else
+            {
+                var verified = await set.Executor.ExecuteAsync(query, request, ct);
+                result = verified.Status switch
+                {
+                    // 查到了，对方确实做过这次写。
+                    ActionStatuses.Succeeded => new ActionResult(
+                        request.RequestId,
+                        ActionStatuses.Succeeded,
+                        ActionSuccessCodes.VerifiedByQuery,
+                        verified.ExternalId,
+                        null,
+                        verified.Data),
 
-                // 对方明确回答「没有这条」：这是确定没成，判失败是对的。
-                ActionStatuses.Failed => ActionResults.Fail(request.RequestId, ActionRejectionCodes.Timeout),
+                    // 对方明确回答「没有这条」：这是确定没成，判失败是对的。
+                    ActionStatuses.Failed => ActionResults.Fail(request.RequestId, ActionRejectionCodes.Timeout),
 
-                // 其余（查询自身超时 / 报错 / 无权限 / 返回不可解读）：不知道。
-                // 不知道就只能冻结，等有权限的人拿对方系统去核。
-                // 注意 Rejected 也落在这里：查证被拒是「我们没资格看」，不是「对方说没有」。
-                _ => ActionResults.Escrow(request.RequestId, ActionRejectionCodes.VerificationUnavailable),
-            };
+                    // 其余（查询自身超时 / 报错 / 无权限 / 返回不可解读）：不知道。
+                    // 不知道就只能冻结，等有权限的人拿对方系统去核。
+                    // 注意 Rejected 也落在这里：查证被拒是「我们没资格看」，不是「对方说没有」。
+                    _ => ActionResults.Escrow(request.RequestId, ActionRejectionCodes.VerificationUnavailable),
+                };
+            }
         }
 
         // 执行段是唯一「副作用已经发生、无法回滚」的地方，所以这里不能像前面那样拒绝。

@@ -58,6 +58,28 @@ public static class ActionStoreSchema
         )
         """,
         "CREATE INDEX IF NOT EXISTS ix_action_trace_request ON action_trace(request_id)",
+        // 链级审计（P03）：一次跨系统流程一行 + 每步一行。只读索引，不进执行状态机。
+        """
+        CREATE TABLE IF NOT EXISTS action_flows (
+            flow_id             TEXT PRIMARY KEY NOT NULL,
+            state               TEXT NOT NULL,
+            settlement_decision TEXT NULL,
+            at                  TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS action_flow_steps (
+            flow_id     TEXT NOT NULL,
+            step_index  INTEGER NOT NULL,
+            action_key  TEXT NOT NULL,
+            request_id     TEXT NOT NULL,
+            status         TEXT NOT NULL,
+            external_id    TEXT NULL,
+            arguments_json TEXT NOT NULL DEFAULT '{}',
+            PRIMARY KEY (flow_id, step_index)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_action_flow_steps_request ON action_flow_steps(request_id)",
     ];
 
     /// <summary>启动时/构造存储时确保表存在。DDL 幂等，重复调用无副作用。</summary>
@@ -83,6 +105,9 @@ public static class ActionStoreSchema
         // 托管收场标记。空 = 仍待处置（若 status 是 escrowed）；有值 = 已由人结束。
         // 注意它只在 status='escrowed' 时有意义：别的终态永远为 NULL，不参与任何判定。
         EnsureColumn(connection, "action_results", "escrow_outcome");
+
+        // 链级审计的步骤参数原文（P03/P01）：老库缺列时补，默认 {} 让历史行可读。
+        EnsureColumn(connection, "action_flow_steps", "arguments_json", "TEXT NOT NULL DEFAULT '{}'");
 
         // 索引依赖上面两列，只能放在补列之后。
         connection.Execute(

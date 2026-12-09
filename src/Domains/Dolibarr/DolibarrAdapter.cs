@@ -56,6 +56,8 @@ public sealed class DolibarrAdapter : IActionExecutor
 
             DolibarrActionSpecs.OrderQueryKey => await QueryOrderAsync(request, ct),
 
+            DolibarrActionSpecs.ReceptionQueryKey => await QueryReceptionAsync(request, ct),
+
             DolibarrActionSpecs.ReceptionCreateKey => await CreateReceptionAsync(request, ct),
 
             DolibarrActionSpecs.ReceptionValidateKey => await ValidateReceptionAsync(request, ct),
@@ -117,6 +119,52 @@ public sealed class DolibarrAdapter : IActionExecutor
         var data = JsonSerializer.SerializeToElement(OrderProjection(call.Body, verified: true));
         return new ActionResult(request.RequestId, ActionStatuses.Succeeded, DolibarrSuccessCodes.Read,
             Str(call.Body, "ref") ?? Str(call.Body, "id"), null, data);
+    }
+
+    /// <summary>
+    /// 收货单回查（P04）。按 reception_id 直读对方单据：200 是「查到了」，404 是对方明确说没有，
+    /// 传输失败 / 无权限 / 解析不出结论都是「问不出」——交给上层落托管，绝不重放建单。
+    /// 与写动作超时查证共用同一个读口：底座只按动作声明的 QueryKey 指过来，不猜字段、不问别的系统。
+    /// </summary>
+    private async ValueTask<ActionResult> QueryReceptionAsync(ActionRequest request, CancellationToken ct)
+    {
+        var id = DolibarrArguments.ReadInt(request.Arguments, "reception_id", 0);
+        if (id <= 0)
+            // 写超时后手里只有 order_id / order_line_id，没有新单号——这是「问不出」，不是
+            // 「对方说没有」。必须 Unknown 让上层落托管；判成 Failed 会让人以为没做成再建一张。
+            return Unknown(request.RequestId, ActionRejectionCodes.VerificationUnavailable,
+                "reception.query 需要 reception_id；写超时后未拿到单号，问不出结论，须托管等人核");
+
+        var call = await SendAsync(request, "GET", $"/receptions/{id}", null, ct);
+        if (call.Status != 200)
+            return MapFailure(request.RequestId, call);
+
+        var data = JsonSerializer.SerializeToElement(new
+        {
+            kind = "reception",
+            id = Str(call.Body, "id") ?? id.ToString(),
+            @ref = Str(call.Body, "ref"),
+            status = Str(call.Body, "status") ?? Str(call.Body, "statut"),
+            status_basis = "dolibarr-fk_statut-raw",
+            fk_elementdet = ReceptionLineRef(call.Body, "fk_elementdet"),
+            qty = ReceptionLineRef(call.Body, "qty"),
+            verified = true,
+        });
+        return new ActionResult(request.RequestId, ActionStatuses.Succeeded, DolibarrSuccessCodes.Read,
+            Str(call.Body, "ref") ?? id.ToString(), null, data);
+    }
+
+    /// <summary>从 reception 的 lines 里取指定字段；空数组时返回 null，不猜值。</summary>
+    private static string? ReceptionLineRef(JsonElement root, string name)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("lines", out var lines))
+            return null;
+        if (lines.ValueKind != JsonValueKind.Array || lines.GetArrayLength() == 0)
+            return null;
+        var first = lines[0];
+        return first.ValueKind == JsonValueKind.Object && first.TryGetProperty(name, out var v)
+            ? Str(first, name)
+            : null;
     }
 
     // ---------- 写 ----------

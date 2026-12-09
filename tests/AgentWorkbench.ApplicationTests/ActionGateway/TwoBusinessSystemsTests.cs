@@ -38,7 +38,7 @@ public sealed class TwoBusinessSystemsTests
 
         Assert.Equal(2, registry.Sets.Count);
         var counts = registry.CountsBySet();
-        Assert.Equal(7, counts["Dolibarr"]);
+        Assert.Equal(8, counts["Dolibarr"]);
         Assert.Equal(3, counts["OdooHr"]);
 
         // 归属来自各域自己的 Specs，与键有没有前缀无关（前缀是防冲突手段，不是归属依据）。
