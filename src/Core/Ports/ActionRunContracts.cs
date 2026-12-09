@@ -16,6 +16,17 @@ public static class ActionRunStates
     public const string Completed = "completed";
     public const string Rejected = "rejected";
     public const string Failed = "failed";
+
+    /// <summary>
+    /// 托管中的待处置项也占一条 checkpoint，状态值就是结果状态
+    /// <see cref="ActionStatuses.Escrowed"/>——两处故意取同一个字符串。
+    ///
+    /// <para>
+    /// 为什么不另起一个值：托管项的队列项与结果行必须能一眼对上，两个不同的字符串
+    /// （比如 <c>escrow_pending</c>）只会多一处要维护的映射，而它们的生命周期完全同步。
+    /// </para>
+    /// </summary>
+    public const string Escrowed = ActionStatuses.Escrowed;
 }
 
 /// <summary>

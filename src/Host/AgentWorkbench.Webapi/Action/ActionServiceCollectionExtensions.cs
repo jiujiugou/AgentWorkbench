@@ -69,7 +69,7 @@ public static class ActionServiceCollectionExtensions
 
         if (UseSqliteStore(configuration))
         {
-            // 只换存储介质：四道网关、ActionRunService 的顺序与失败默认一概不动。
+            // 只换存储介质：五道网关、ActionRunService 的顺序与失败默认一概不动。
             // 幂等领取由 action_idempotency 的主键唯一约束保证，不再依赖进程内字典。
             services.AddSingleton<SqliteActionRunStore>();
             // 来源端口可选：取得到就把「哪一次输入」写进 action_trace，取不到留 NULL。
@@ -77,6 +77,8 @@ public static class ActionServiceCollectionExtensions
                 sp.GetRequiredService<IDbConnectionFactory>(),
                 sp.GetService<IActionOriginProvider>()));
             services.AddSingleton<IActionRunStore>(sp => sp.GetRequiredService<SqliteActionRunStore>());
+            // 托管标注与结果行同一张表：注册成同一个实例，不产生第二份状态。
+            services.AddSingleton<IEscrowStore>(sp => sp.GetRequiredService<SqliteActionRunStore>());
             services.AddSingleton<ITraceSink>(sp => sp.GetRequiredService<SqliteTraceStore>());
             services.AddSingleton<IAuditQuery>(sp => sp.GetRequiredService<SqliteTraceStore>());
             // 追溯页的列表入口：只读，与 IAuditQuery 同源（都读 action_trace），不启动任何东西。
@@ -87,13 +89,14 @@ public static class ActionServiceCollectionExtensions
             services.AddSingleton<InMemoryActionRunStore>();
             services.AddSingleton<InMemoryTraceStore>();
             services.AddSingleton<IActionRunStore>(sp => sp.GetRequiredService<InMemoryActionRunStore>());
+            services.AddSingleton<IEscrowStore>(sp => sp.GetRequiredService<InMemoryActionRunStore>());
             services.AddSingleton<ITraceSink>(sp => sp.GetRequiredService<InMemoryTraceStore>());
             services.AddSingleton<IAuditQuery>(sp => sp.GetRequiredService<InMemoryTraceStore>());
             services.AddSingleton<IActionHistoryQuery>(sp => sp.GetRequiredService<InMemoryTraceStore>());
         }
 
         // 域解析表：装配期从各域自己的 Specs 建 actionKey → 域 的映射。
-        // 这是「域从哪来」的唯一来源，判定路径（四道闸、执行、查证）全部经它解析。
+        // 这是「域从哪来」的唯一来源，判定路径（五道闸、执行、查证）全部经它解析。
         // 动作键冲突在此直接抛出，宿主起不来——宁可启动失败，也不要运行时按装配顺序静默覆盖。
         services.AddSingleton<IActionSetResolver>(sp => new ActionSetRegistry(ResolveActionSets(configuration, sp)));
 
@@ -120,6 +123,17 @@ public static class ActionServiceCollectionExtensions
             sp.GetService<ILogger<ActionRunService>>()));
         services.AddSingleton<IActionRunSubmitter>(sp => sp.GetRequiredService<ActionRunService>());
         services.AddSingleton<IActionRunAdmin>(sp => sp.GetRequiredService<ActionRunService>());
+
+        // 托管出口：让「不知道该怎么办」那一格能被看见、被结束。
+        // 它不发起任何外部调用——收场是人在对方系统里做的，这里只记录。
+        // 若这里也去调对方系统，托管出口就成了第二条执行路径，而执行必须只有一条（动作闸）。
+        services.AddSingleton<EscrowExitService>(sp => new EscrowExitService(
+            sp.GetRequiredService<IActionRunStore>(),
+            sp.GetRequiredService<IEscrowStore>(),
+            sp.GetRequiredService<IActionSetResolver>(),
+            sp.GetRequiredService<ITraceSink>(),
+            sp.GetService<ILogger<EscrowExitService>>()));
+        services.AddSingleton<IEscrowExit>(sp => sp.GetRequiredService<EscrowExitService>());
 
         // 执行中记录的扫尾：崩溃后「只查证不重放」的触发者。
         // 与 ActionRunService 共用同一个 IActionRunStore——它扫的正是执行前写下的那条记录。
@@ -233,7 +247,7 @@ public static class ActionServiceCollectionExtensions
     /// <summary>
     /// ERP 域的执行体装配。<c>Actions:ErpNext:BaseUrl</c> 有值才走真执行体，没配就是内存假件。
     /// 真执行体只有一条：<see cref="McpActionExecutor"/> → <c>IToolInvoker</c> → 外部 MCP server。
-    /// 判定仍在四道闸与审批，执行体只负责把动作翻译成工具调用。
+    /// 判定仍在五道闸与审批，执行体只负责把动作翻译成工具调用。
     /// <para>
     /// 配了一半（缺 key / secret / 时区）仍然装配真执行体，由 MCP server 侧认证失败明确拒绝 ——
     /// 不回落假件。最糟的不是「不能写」，而是「以为写了，其实写进了内存假 ERP」。

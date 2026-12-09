@@ -8,7 +8,7 @@ namespace AgentWorkbench.ActionOrchestration;
 /// <para>
 /// 只做四件事——顺序、参数交接、挂起传播、终态归并。判定、审批、幂等、审计、补偿
 /// 都不在这里：每一步仍是提交给 <see cref="IActionRunSubmitter"/> 的一条完整动作闸链，
-/// 四道判定与批后复查由动作闸做，「同一请求号只出一条」由动作闸的幂等做，五字段由动作闸写。
+/// 五道判定与批后复查由动作闸做，「同一请求号只出一条」由动作闸的幂等做，五字段由动作闸写。
 /// </para>
 /// <para>
 /// 无状态是刻意的：本类不持有「哪步已完成」的台账。恢复时调用方重新 SubmitAsync，
@@ -50,12 +50,18 @@ public sealed class ActionOrchestrator(IActionRunSubmitter submitter)
             if (string.Equals(result.Status, ActionStatuses.Pending, StringComparison.Ordinal))
                 return new FlowResult(flow.FlowId, FlowStates.Suspended, completed, outcome);
 
+            // 托管：这一步已经碰过对方系统，但不知道成没成。整条链停在这里，且不能归成 failed——
+            // 上游看到 failed 会重试，而重试正是托管要防的那件事。
+            // 编排仍然不判断「该不该补偿」：那是域的事，由人发起（§5.3）。
+            if (string.Equals(result.Status, ActionStatuses.Escrowed, StringComparison.Ordinal))
+                return new FlowResult(flow.FlowId, FlowStates.Escrowed, completed, outcome);
+
             // 除挂起外，只有「成功」才算这一步成了——这是 fail-closed，不是逐个枚举状态。
             // 拒绝与失败走同一出口（§5.2）：编排不解读业务错误的含义，区别留在 ActionResult 里。
             // 动作闸还有通过态、进行中态、超时态、未知态，以及将来可能新增的状态：
             // 它们都不是终态成功，一律停链，绝不拿可能为空的外部单号去构造下一步参数。
             // 也别指望这里补一次「抵消」：补偿是对对方系统的又一次写，
-            // 必须由动作域定义成独立动作、走它自己的四道闸与审批、由人决定发起（§5.3）。
+            // 必须由动作域定义成独立动作、走它自己的五道闸与审批、由人决定发起（§5.3）。
             if (!string.Equals(result.Status, ActionStatuses.Succeeded, StringComparison.Ordinal))
                 return new FlowResult(flow.FlowId, FlowStates.Failed, completed, outcome);
 

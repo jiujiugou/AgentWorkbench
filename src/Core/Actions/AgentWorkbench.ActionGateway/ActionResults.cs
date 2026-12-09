@@ -20,4 +20,19 @@ public static class ActionResults
 
     public static ActionResult Fail(string requestId, string code, string? errorCode = null)
         => new(requestId, ActionStatuses.Failed, code, null, errorCode ?? code, EmptyData);
+
+    /// <summary>
+    /// 托管：不知道成没成，冻结等人接手。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="Fail"/> 的区别不是措辞：<c>failed</c> 会让调用方重做，
+    /// <c>escrowed</c> 必须让调用方停手。用错这两个等于把「不知道」变成「再做一遍」，
+    /// 而副作用可能已经发生过一次。
+    /// <para>
+    /// ExternalId 允许为空——恰恰因为不知道对方有没有留下记录。
+    /// 有人会在托管时想填一个「疑似单号」；不要填，猜出来的外部单号会污染审计。
+    /// </para>
+    /// </remarks>
+    public static ActionResult Escrow(string requestId, string code)
+        => new(requestId, ActionStatuses.Escrowed, code, null, code, EmptyData);
 }

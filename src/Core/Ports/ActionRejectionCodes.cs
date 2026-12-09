@@ -31,6 +31,26 @@ public static class ActionRejectionCodes
     public const string IdempotencyConflict = "idempotency_conflict";
     public const string Timeout = "timeout";
     public const string DuplicateClaim = "duplicate_claim";
+
+    /// <summary>
+    /// 查证本身没查成（查询超时 / 报错 / 无权限 / 返回无法解读）。
+    /// 与 <see cref="Timeout"/> 必须分开：Timeout 是「写的时候没收到答复」，
+    /// 这条是「写完了想查一下，连查都查不了」。两者都归「不知道」，但排查方向完全不同。
+    /// </summary>
+    public const string VerificationUnavailable = "verification_unavailable";
+
+    /// <summary>
+    /// 托管结束动作本身不合法（取值不认识）。
+    /// 与 <see cref="EscrowNoInverseAction"/> 分开：前者是「这个动词不存在」，后者是「这个动作撤不回来」。
+    /// </summary>
+    public const string EscrowOutcomeInvalid = "escrow_outcome_invalid";
+
+    /// <summary>
+    /// 该动作声明了 <see cref="RecallModes.Unavailable"/>（连逆动作都没有），却要求结束成
+    /// <see cref="EscrowOutcomes.RolledBack"/>。人不可能撤掉一个不存在的东西——
+    /// 允许这条会让审计里长出一条假的「已收回」。
+    /// </summary>
+    public const string EscrowNoInverseAction = "escrow_no_inverse_action";
 }
 
 /// <summary>成功终态的 Code 取值。</summary>

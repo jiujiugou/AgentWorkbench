@@ -48,8 +48,18 @@ public sealed record FlowStepOutcome(int Index, string ActionKey, ActionResult R
 public static class FlowStates
 {
     public const string Completed = "flow_completed";
+
+    /// <summary>某一步在等人批：还没碰对方系统，整条链停在这里，风险为零。</summary>
     public const string Suspended = "flow_suspended";
+
     public const string Failed = "flow_failed";
+
+    /// <summary>
+    /// 某一步被托管：已碰过对方系统但不知道成没成，整条链停在托管。
+    /// 对人而言这一轮结束了，对业务而言没有。
+    /// 与 <see cref="Failed"/> 分开的理由同上：failed 会被重试，托管不能。
+    /// </summary>
+    public const string Escrowed = "flow_escrowed";
 }
 
 /// <summary>

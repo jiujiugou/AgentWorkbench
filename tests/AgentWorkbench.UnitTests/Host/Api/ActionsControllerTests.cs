@@ -48,6 +48,7 @@ public sealed class ActionsControllerTests
         var subjects = new Mock<IActionSubjectProvider>();
         var history = new Mock<IActionHistoryQuery>();
         var actionSet = new Mock<IActionSet>();
+        var escrows = new Mock<IEscrowExit>();
 
         subjects.SetupGet(s => s.CurrentSubject).Returns(subjectFromPort);
         actionSet.SetupGet(a => a.Name).Returns("ErpActionSet");
@@ -66,7 +67,7 @@ public sealed class ActionsControllerTests
 
         var controller = new ActionsController(
                 service.Object, store.Object, subjects.Object, history.Object,
-                new SingleActionSetResolver(actionSet.Object))
+                new SingleActionSetResolver(actionSet.Object), escrows.Object)
             .InHttp(new ClaimsPrincipal(identity));
 
         return new Rig(controller, service, store, subjects, history, actionSet);

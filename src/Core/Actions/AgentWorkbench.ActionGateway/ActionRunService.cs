@@ -363,18 +363,32 @@ public sealed class ActionRunService : IActionRunAdmin
 
         // 超时 / 状态未知 → 只查证，不重放。写动作永远不在这里被调用第二次。
         // 查证规格与执行体取自同一个域：跨域查证问的是另一家的单号，等于没查。
+        //
+        // 查证结果是三态，不是两态。以前这里只有「查到 / 没查到」两分支，于是
+        // 「查证本身失败」被写成了 failed —— 而 failed 的意思是「确定没成」，
+        // 调用方看到就会重做，副作用可能因此发生第二次。这一格是本轮修的缺陷本身。
         if (result.Status is ActionStatuses.Unknown or ActionStatuses.Timeout)
         {
             var verified = await set.Executor.ExecuteAsync(set.QuerySpec, request, ct);
-            result = verified.Status == ActionStatuses.Succeeded
-                ? new ActionResult(
+            result = verified.Status switch
+            {
+                // 查到了，对方确实做过这次写。
+                ActionStatuses.Succeeded => new ActionResult(
                     request.RequestId,
                     ActionStatuses.Succeeded,
                     ActionSuccessCodes.VerifiedByQuery,
                     verified.ExternalId,
                     null,
-                    verified.Data)
-                : ActionResults.Fail(request.RequestId, ActionRejectionCodes.Timeout);
+                    verified.Data),
+
+                // 对方明确回答「没有这条」：这是确定没成，判失败是对的。
+                ActionStatuses.Failed => ActionResults.Fail(request.RequestId, ActionRejectionCodes.Timeout),
+
+                // 其余（查询自身超时 / 报错 / 无权限 / 返回不可解读）：不知道。
+                // 不知道就只能冻结，等有权限的人拿对方系统去核。
+                // 注意 Rejected 也落在这里：查证被拒是「我们没资格看」，不是「对方说没有」。
+                _ => ActionResults.Escrow(request.RequestId, ActionRejectionCodes.VerificationUnavailable),
+            };
         }
 
         // 执行段是唯一「副作用已经发生、无法回滚」的地方，所以这里不能像前面那样拒绝。
@@ -386,7 +400,24 @@ public sealed class ActionRunService : IActionRunAdmin
 
         // 终态已落库，才清执行中记录。走到这里说明这一单已经有结论了。
         // 清不掉（例如进程恰好死在这一行）也不丢结论：扫尾见到 executing + 既有终态会直接清。
-        await _store.ResumeAsync(request.RequestId, ct);
+        //
+        // 唯一的例外是托管：它不是结论，是「等人收场」。这里若照常删记录，托管就退化成
+        // 结果表里一条没人看得见的孤行——而「必须有出口」正是要防这个。改成把它挂进
+        // 待处置队列（同一个 checkpoint，换个状态），人才能在列表里看见并结束它。
+        // 注意这不影响幂等：占号在 action_idempotency，那条记录从头到尾没被碰过。
+        if (string.Equals(result.Status, ActionStatuses.Escrowed, StringComparison.Ordinal))
+        {
+            await _store.SuspendAsync(
+                request.RequestId,
+                ActionStatuses.Escrowed,
+                PendingRequestCodec.Encode(request),
+                ct);
+        }
+        else
+        {
+            await _store.ResumeAsync(request.RequestId, ct);
+        }
+
         return result;
     }
 

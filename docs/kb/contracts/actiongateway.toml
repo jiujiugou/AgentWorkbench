@@ -180,15 +180,15 @@ reason = "只有假件双域。两个真实外部系统同时装在同一个进�
 id = "ACT-CRASH-RECOVERY-001"
 section = "2.5"
 document = "docs/core/动作闸.md"
-statement = "进程在执行中崩溃后，扫尾只查证不重放：查到就补 verified 终态，查不到标 unknown，查证本身失败则保留记录重试"
+statement = "进程在执行中崩溃后，扫尾只查证不重放：查到就补 verified 终态，对方明确说没有判失败，问不出结论落托管并留在待处置队列，查证本身失败则保留记录重试"
 impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/RunRecoveryService.cs"
 impl_symbols = ["RecoverStaleAsync"]
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RunRecoveryTests.cs"
-cases = ["R1_执行中崩溃后扫尾查证收口且不重放写动作", "R2_查证没有结论时标未知且不重放", "R7_查证本身失败时保留记录下次再试"]
-strength = "内存假件：写分支抛异常模拟崩溃现场，之后查证分别返回成功 / 失败 / 抛异常；计数直接证明写只发生一次、查证只发生一次"
-mutation = "把 VerifyOnlyAsync 换成执行写动作 → R1 的 WriteCallCount 变 2，红；把 ExecuteAsync 的 TryBeginExecutionAsync 换成「只领取、不写 executing」→ R1 扫不到记录，Scanned=0，红"
+cases = ["R1_执行中崩溃后扫尾查证收口且不重放写动作", "R2_查证明确说没有时判失败且不重放", "R2b_查证问不出结论时落托管且留在待处置队列", "R6_请求快照解码失败时不猜参数而是交给人工", "R7_查证本身失败时保留记录下次再试"]
+strength = "内存假件：写分支抛异常模拟崩溃现场，之后查证分别返回成功 / 明确失败 / 无结论 / 抛异常；计数直接证明写只发生一次、查证只发生一次；R2b 与 R6 还断言托管项确实进了待处置队列（扫尾这条路也遵守「托管有出口」）"
+mutation = "把 VerifyOnlyAsync 换成执行写动作 → R1 的 WriteCallCount 变 2，红；把 ExecuteAsync 的 TryBeginExecutionAsync 换成「只领取、不写 executing」→ R1 扫不到记录，Scanned=0，红；把 R2b 的 escrow 分支改回「写 Unknown 并 Resume」→ 状态与队列两条断言都红（2026-12-09 实测）"
 
 [[contract]]
 id = "ACT-CORRELATION-001"
@@ -243,3 +243,57 @@ path = "tests/AgentWorkbench.ApplicationTests/Traces/ConversationTraceViewTests.
 cases = ["V8_审计不完整的结果在视图里能看出来"]
 strength = "合并视图读真库：audit_complete=0 的结果在视图里 AuditComplete=false，且状态仍是 succeeded（证明它不是靠状态伪装）"
 mutation = "视图固定返回 true → V8 红（实测 2026-12-06）"
+
+[[contract]]
+id = "ESCROW-STATE-001"
+section = "2.8"
+document = "docs/core/动作闸.md"
+statement = "查证只回答三态：查到按查到收口、对方明确说没有判失败、查不了落托管；托管是「不知道」而不是「没成」，且托管之后同一请求号不得再执行一次"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
+impl_symbols = ["ExecuteAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/EscrowOnUnverifiableQueryTests.cs"
+cases = ["查证确认对方没有这条_判失败而不是托管", "查证本身没查成_落托管而不是失败", "托管之后同一请求号再提交_不得产生第二次外部调用"]
+strength = "编排级假件：三态各一条，断言终态码与写/查计数。第三条证明托管态被去重表继续挡住，且回放回来的是既有托管态（code 是 replayed_from_idempotency，不是重算结论）"
+mutation = "把 `_ => Escrow` 改回 `Fail` → 第二条红；把 Failed 分支删掉（一切非成功都落托管）→ 第一条红；清掉去重表 → 第三条红，外部写次数变 2（均实测 2026-12-09）"
+
+[[contract]]
+id = "ESCROW-EXIT-001"
+section = "2.8"
+document = "docs/core/动作闸.md"
+statement = "托管必须可列、可结束，且只结束一次：结束不发起任何外部调用、不改写业务成没成、留下谁在何时依据什么；重复或并发结束不得覆盖第一次的结论"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/EscrowExitService.cs"
+impl_symbols = ["ListOpenAsync", "CloseAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/EscrowExitTests.cs"
+cases = ["查证不可用的单_必须出现在待处置列表且带得动动作信息", "结束托管_不产生任何外部调用且不改写业务状态", "结束托管_必须留下谁在何时依据什么", "同一条托管_第二次结束不得覆盖第一次的结论"]
+strength = "编排级假件：列表项含动作名/主体/冻结原因/可回收性；结束时写与查计数都不变、状态仍为 escrowed、审计恰一条 stage=escrow 且带审批人；第二次结束返回 null 且收场标记不变"
+mutation = "ExecuteAsync 在 escrowed 时照常 ResumeAsync（删队列项）→ 第一、三、四条红（列表为空）；TryCloseEscrowAsync 去掉「已收场则不写」的前置判断 → 第四条红（accepted 覆盖 rolled_back）（均实测 2026-12-09）"
+
+[[contract]]
+id = "ESCROW-RECALL-001"
+section = "2.8"
+document = "docs/core/动作闸.md"
+statement = "声明没有逆动作的动作不得被结束成「已确认收回」，非法动词不得写入任何状态；可回收性取值与副作用在装配期互相校验，未声明不授予任何自动能力"
+impl_path = "src/Host/AgentWorkbench.Webapi/Action/ActionSetRegistry.cs"
+impl_symbols = ["ValidateRecall"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/EscrowExitTests.cs"
+cases = ["声明没有逆动作的动作_不得被结束成已收回", "结束动作不认识时_不得写任何状态"]
+strength = "编排级假件：拒绝后收场标记仍为空、条目仍在待处置列表——证明拒绝没有留下半截痕迹"
+mutation = "去掉 CloseAsync 里的 AllowedFor 判断 → 第一条红；去掉 IsKnown 判断 → 第二条红（均实测 2026-12-09）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RecallModeAssemblyTests.cs"
+cases = ["回收声明拼错时装配失败_并点名动作与域与合法取值", "声明可自动收回但动作没有副作用时装配失败", "没声明回收方式时按未声明处理_不得悄悄等于可自动收回", "三种合法声明都能装配_不被门禁误杀"]
+strength = "装配期：两条失败路径都点名动作键与域名，第三条钉住默认值不是 automatic，第四条防门禁误杀"
+mutation = "去掉未知取值检查 → 第一条红；把默认值改成 automatic → 第三条红；去掉 automatic+无副作用检查 → 第二条红（均实测 2026-12-09）"
+[[contract.evidence]]
+kind = "gap"
+reason = "托管收场时若 escrow 轨迹写失败，收场标记已落库而结果行没有任何 audit_complete 式声明，只有日志一条 ERROR；执行段有对应物、收场段没有。见 动作闸 §4.6"
+[[contract.evidence]]
+kind = "gap"
+reason = "TryCloseEscrowAsync 的 SQLite 条件写没有在真库上并发两次结束的用例，只在内存实现上验过；机制形状正确不等于验过。见 动作闸 §4.6"

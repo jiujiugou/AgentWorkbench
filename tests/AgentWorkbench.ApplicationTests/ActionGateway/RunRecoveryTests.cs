@@ -68,9 +68,13 @@ public sealed class RunRecoveryTests
     }
 
     [Fact]
-    public async Task R2_查证没有结论时标未知且不重放()
+    public async Task R2_查证明确说没有时判失败且不重放()
     {
-        // 负控：把「查证非成功 → 标 Unknown」改成标 Succeeded → 本条红。
+        // 负控：把「查证非成功 → 判失败」改回「标 Unknown」或改成 Succeeded → 本条红。
+        //
+        // 这条以前叫「查证没有结论时标未知」：查证返回的是 Failed/not_found，也就是对方
+        // 明确说「没有这条」。那是有结论的——确定没成。把它记成「未知」会让一条根本没建成的单
+        // 挂着等人，而它应该直接失败、让流程往下走。
         var set = new TestActionSet();
         var (service, trace, store) = TestHarness.Create(set);
         var request = TestRequests.Create(requestId: "req-recovery-2");
@@ -87,8 +91,42 @@ public sealed class RunRecoveryTests
         Assert.Equal(1, set.ExecutorStub.WriteCallCount);
 
         var result = await store.LoadResultAsync(request.RequestId, CancellationToken.None);
-        Assert.Equal(ActionStatuses.Unknown, result!.Status);
-        Assert.Equal("verify_inconclusive", result.ErrorCode);
+        Assert.Equal(ActionStatuses.Failed, result!.Status);
+        Assert.Empty(await store.ListCheckpointsAsync(ActionRunStates.Executing, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task R2b_查证问不出结论时落托管且留在待处置队列()
+    {
+        // 负控：把 escrow 分支改回「写 Unknown 并 Resume」→ 本条红（列表为空、状态不是 escrowed）。
+        //
+        // 与 R2 的区别就是三态里的第三态：对方没给结论（查询超时/被拒），
+        // 既不能说成成，也不能说成没成。这一格必须留在人能看见的地方。
+        var set = new TestActionSet();
+        var (service, trace, store) = TestHarness.Create(set);
+        var request = TestRequests.Create(requestId: "req-recovery-2b");
+
+        await CrashAfterSubmitAsync(service, set, request);
+
+        set.ExecutorStub.WriteException = null;
+        set.ExecutorStub.QueryResultOverride = new ActionResult(
+            request.RequestId, ActionStatuses.Rejected, ActionRejectionCodes.PermissionDenied, null,
+            ActionRejectionCodes.PermissionDenied, ActionResults.Empty);
+
+        var report = await Recovery(service, trace, store).RecoverStaleAsync(TimeSpan.Zero, CancellationToken.None);
+
+        Assert.Equal(1, report.Unverified);
+        Assert.Equal(1, set.ExecutorStub.WriteCallCount);
+
+        var result = await store.LoadResultAsync(request.RequestId, CancellationToken.None);
+        Assert.Equal(ActionStatuses.Escrowed, result!.Status);
+        Assert.Equal(ActionRejectionCodes.VerificationUnavailable, result.Code);
+
+        // 留在待处置队列里：扫尾这条路径也必须遵守「托管有出口」，否则崩溃恢复出来的单子
+        // 会从人眼前消失——而那正是这次要修的那类洞。
+        var queued = Assert.Single(
+            await store.ListCheckpointsAsync(ActionStatuses.Escrowed, CancellationToken.None));
+        Assert.Equal(request.RequestId, queued.RequestId);
         Assert.Empty(await store.ListCheckpointsAsync(ActionRunStates.Executing, CancellationToken.None));
     }
 
@@ -148,10 +186,13 @@ public sealed class RunRecoveryTests
     }
 
     [Fact]
-    public async Task R6_请求快照解码失败时不猜参数直接标未知()
+    public async Task R6_请求快照解码失败时不猜参数而是交给人工()
     {
         // 负控：把 TryDecode 失败分支改成「用空参数继续查证」→ QueryCallCount 变 1，本条红。
         // 猜参数去查，等于拿编造的单号问对方，查到的结论没有意义。
+        //
+        // 落托管而不是「未知」：副作用可能已经发生，而我们连问什么都说不出来。
+        // 「未知」是个被清掉记录的终点，人看不到也就不可能收场。
         var set = new TestActionSet();
         var (service, trace, store) = TestHarness.Create(set);
 
@@ -164,8 +205,14 @@ public sealed class RunRecoveryTests
         Assert.Equal(0, set.ExecutorStub.QueryCallCount);
 
         var result = await store.LoadResultAsync("req-recovery-6", CancellationToken.None);
-        Assert.Equal(ActionStatuses.Unknown, result!.Status);
+        Assert.Equal(ActionStatuses.Escrowed, result!.Status);
+        Assert.Equal(ActionRejectionCodes.VerificationUnavailable, result.Code);
         Assert.Equal("checkpoint_unreadable", result.ErrorCode);
+
+        // 快照坏了也照样进队列：列表里动作名会是空的，但这条单看得见、关得掉。
+        var queued = Assert.Single(
+            await store.ListCheckpointsAsync(ActionStatuses.Escrowed, CancellationToken.None));
+        Assert.Equal("req-recovery-6", queued.RequestId);
         Assert.Empty(await store.ListCheckpointsAsync(ActionRunStates.Executing, CancellationToken.None));
     }
 

@@ -32,6 +32,8 @@ public sealed class ActionSetRegistry : IActionSetResolver
             var specs = set.Specs.ListAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
             foreach (var spec in specs)
             {
+                ValidateRecall(spec, set.Name);
+
                 if (_byActionKey.TryGetValue(spec.ActionKey, out var owner))
                 {
                     throw new InvalidOperationException(
@@ -55,4 +57,33 @@ public sealed class ActionSetRegistry : IActionSetResolver
         => _byActionKey.Values
             .GroupBy(s => s.Name, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+
+    /// <summary>
+    /// 装配期校验可回收性声明。与动作键冲突同一处、同一性质：<b>宁可起不来</b>。
+    ///
+    /// <para>
+    /// 为什么必须在这里拦，而不是运行时遇到再说：<see cref="ActionSpec.RecallMode"/> 是字符串
+    /// （沿用本工程 RiskLevels / ActionStatuses 的写法）。字符串的第一个代价就是拼错不报错——
+    /// <c>manual-only</c>、<c>Manual</c>、<c>manualonly</c> 都会让「能不能自动收回」静默失效，
+    /// 而失效的方向是「不拦」，比报错危险。第二条是自相矛盾：声明可自动收回、动作却无副作用。
+    /// </para>
+    /// </summary>
+    private static void ValidateRecall(ActionSpec spec, string setName)
+    {
+        if (!RecallModes.IsKnown(spec.RecallMode))
+        {
+            throw new InvalidOperationException(
+                $"可回收性声明取值未知：'{spec.ActionKey}'（域 '{setName}'）的 RecallMode='{spec.RecallMode}'，" +
+                $"合法取值只有 {string.Join(" / ", RecallModes.All)}。" +
+                "未知取值会让「这个动作能不能收回」静默失效，而失效方向是不拦，所以这里直接判死。");
+        }
+
+        if (string.Equals(spec.RecallMode, RecallModes.Automatic, StringComparison.Ordinal) && !spec.SideEffecting)
+        {
+            throw new InvalidOperationException(
+                $"可回收性声明与副作用矛盾：'{spec.ActionKey}'（域 '{setName}'）声明 RecallMode=automatic，" +
+                "但 SideEffecting=false——没有副作用的动作没有任何东西需要收回。" +
+                "这不是风格问题：它会让「可自动收回」这个承诺出现在一份根本没有副作用的能力目录里。");
+        }
+    }
 }

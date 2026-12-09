@@ -19,7 +19,7 @@ public sealed record RuleDecision(bool Allow, string Reason, IReadOnlyList<Evide
 public sealed record EvidenceRef(string FragmentId, string FileName, int Ordinal, int? Page);
 
 /// <summary>
-/// 四道校验的 Stage 名，同时是 <see cref="TraceEvent.Stage"/> 的取值。
+/// 五道校验的 Stage 名，同时是 <see cref="TraceEvent.Stage"/> 的取值。
 /// 按序：Schema → Permission → BusinessRule → Policy → Audit（M1 设计 §4，2026-12 增第五道）。
 /// </summary>
 public static class AuditStages
@@ -30,6 +30,13 @@ public static class AuditStages
     public const string Policy = "policy";
     public const string Audit = "audit";
     public const string Execute = "execute";
+
+    /// <summary>
+    /// 托管收场。<b>不是第六类证据</b>：它写在「执行结果」这一类里，回答的是
+    /// 「这一条托管最后由谁、依据什么结束」——补的是 <see cref="AuditStages.Execute"/> 之后的那一段，
+    /// 而不是新增一种证据种类。
+    /// </summary>
+    public const string Escrow = "escrow";
 }
 
 /// <summary>第 1 道校验：参数是否符合 ActionSpec.SchemaId 指向的 Schema。</summary>
@@ -97,7 +104,7 @@ public interface ITraceSink
 public sealed record AuditWriteResult(bool Written, string Reason);
 
 /// <summary>
-/// 底座侧网关：四道校验按序执行，任何一道不过，<see cref="IActionExecutor"/> 一次都不能被调用。
+/// 底座侧网关：五道校验按序执行，任何一道不过，<see cref="IActionExecutor"/> 一次都不能被调用。
 /// 默认实现必须全部返回拒绝，不提供任何「放行」默认（M1 设计 §4）。
 /// </summary>
 public interface IActionGateway

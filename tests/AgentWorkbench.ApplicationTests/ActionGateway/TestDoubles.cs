@@ -5,8 +5,8 @@ using AgentWorkbench.Ports;
 namespace AgentWorkbench.ApplicationTests.ActionGateway;
 
 /// <summary>
-/// M1 验收装置：可控的四道校验 stub 与计数执行体。
-/// 关键：CountingExecutor 记录真实调用次数，「四道不过时 executor 零调用」是可被证伪的行为断言，
+/// M1 验收装置：可控的五道校验 stub 与计数执行体。
+/// 关键：CountingExecutor 记录真实调用次数，「五道不过时 executor 零调用」是可被证伪的行为断言，
 /// 不是「结构上没有引用」造成的恒真。
 /// </summary>
 public sealed class StubSchemaValidator : ISchemaValidator
@@ -154,7 +154,7 @@ public sealed class TestActionSet : IActionSet
     public StubApprovalGate Approval { get; } = new();
     public CountingExecutor ExecutorStub { get; } = new();
 
-    public ActionSpec Spec { get; } = new("test.submit", "test.schema", true, ActionPrimitives.Submit)
+    public ActionSpec Spec { get; private set; } = new("test.submit", "test.schema", true, ActionPrimitives.Submit)
     {
         DisplayName = "测试提交动作",
         Description = "测试用动作规格，仅用于验证网关行为，不代表任何业务能力。",
@@ -176,6 +176,19 @@ public sealed class TestActionSet : IActionSet
 
     public string Name => "TestActionSet";
     public IActionSpecRegistry Specs => Registry;
+
+    /// <summary>
+    /// 按用例替换默认规格（例如把 <see cref="ActionSpec.RecallMode"/> 改成 <c>unavailable</c>）。
+    /// 必须同时更新注册表——判定路径一律经 <see cref="Specs"/> 取 spec，
+    /// 只改字段不改注册表会造出「两条路径看到两个不同规格」的假象。
+    /// </summary>
+    public TestActionSet WithSpec(ActionSpec spec)
+    {
+        Spec = spec;
+        Registry.Spec = spec;
+        return this;
+    }
+
     public ISchemaValidator Schema => Validator;
     public IPermissionQuery Permissions => Pdp;
     public IBusinessRule Rules => Rule;

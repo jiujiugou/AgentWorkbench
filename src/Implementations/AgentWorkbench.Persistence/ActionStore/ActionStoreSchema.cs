@@ -23,13 +23,14 @@ public static class ActionStoreSchema
         "CREATE INDEX IF NOT EXISTS ix_action_checkpoints_state ON action_checkpoints(state)",
         """
         CREATE TABLE IF NOT EXISTS action_results (
-            request_id  TEXT PRIMARY KEY NOT NULL,
-            status      TEXT NOT NULL,
-            code        TEXT NOT NULL,
-            external_id TEXT NULL,
-            error_code  TEXT NULL,
-            data_json   TEXT NOT NULL,
-            audit_complete INTEGER NOT NULL DEFAULT 1
+            request_id      TEXT PRIMARY KEY NOT NULL,
+            status          TEXT NOT NULL,
+            code            TEXT NOT NULL,
+            external_id     TEXT NULL,
+            error_code      TEXT NULL,
+            data_json       TEXT NOT NULL,
+            audit_complete  INTEGER NOT NULL DEFAULT 1,
+            escrow_outcome  TEXT NULL
         )
         """,
         // request_id 上的主键就是并发唯一约束：INSERT OR IGNORE 只有一次能生效。
@@ -79,10 +80,17 @@ public static class ActionStoreSchema
         // 「证据缺一段」。默认 1 让历史行与新行语义一致——老数据当时确实是写全的。
         EnsureColumn(connection, "action_results", "audit_complete", "INTEGER NOT NULL DEFAULT 1");
 
+        // 托管收场标记。空 = 仍待处置（若 status 是 escrowed）；有值 = 已由人结束。
+        // 注意它只在 status='escrowed' 时有意义：别的终态永远为 NULL，不参与任何判定。
+        EnsureColumn(connection, "action_results", "escrow_outcome");
+
         // 索引依赖上面两列，只能放在补列之后。
         connection.Execute(
             "CREATE INDEX IF NOT EXISTS ix_action_trace_correlation " +
             "ON action_trace(conversation_id, client_message_id)");
+        connection.Execute(
+            "CREATE INDEX IF NOT EXISTS ix_action_results_escrow " +
+            "ON action_results(status, escrow_outcome)");
     }
 
     /// <summary>

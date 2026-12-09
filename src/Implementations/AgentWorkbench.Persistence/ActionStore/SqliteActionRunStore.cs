@@ -8,11 +8,13 @@ namespace AgentWorkbench.Persistence.ActionStore;
 /// <summary>
 /// <see cref="IActionRunStore"/> 的 SQLite 实现：重启不丢、并发可证。
 ///
-/// 语义与内存实现完全一致，只换存储介质；<c>ActionRunService</c> 的四道顺序、挂起恢复、
+/// 语义与内存实现完全一致，只换存储介质；<c>ActionRunService</c> 的五道顺序、挂起恢复、
 /// 超时只查证一概不动。幂等领取用 <c>INSERT OR IGNORE</c> + request_id 主键，
 /// 由数据库唯一约束保证「同一请求号只领取一次副作用」，不再依赖进程内字典。
+///
+/// 同时实现 <see cref="IEscrowStore"/>：托管标记与结果行同一张表，没有第二份状态。
 /// </summary>
-public sealed class SqliteActionRunStore : IActionRunStore
+public sealed class SqliteActionRunStore : IActionRunStore, IEscrowStore
 {
     private const string LoadCheckpointSql =
         "SELECT request_id AS RequestId, state AS State, progress_blob AS ProgressBlob, at AS At " +
@@ -165,10 +167,17 @@ public sealed class SqliteActionRunStore : IActionRunStore
             ? "{}"
             : result.Data.GetRawText();
         using var connection = _connections.Create();
+        // 用 UPSERT 而不是 INSERT OR REPLACE：REPLACE 会先删行再插入，
+        // 于是 escrow_outcome 这类「不在本次写入列里」的标记会被静默清掉——
+        // 一条已收场的托管只要被重存一次就会重新变成待处置。UPSERT 只覆盖列出的列。
         await connection.ExecuteAsync(new CommandDefinition(
-            "INSERT OR REPLACE INTO action_results" +
+            "INSERT INTO action_results" +
             "(request_id, status, code, external_id, error_code, data_json, audit_complete) " +
-            "VALUES(@requestId, @status, @code, @externalId, @errorCode, @dataJson, @auditComplete)",
+            "VALUES(@requestId, @status, @code, @externalId, @errorCode, @dataJson, @auditComplete) " +
+            "ON CONFLICT(request_id) DO UPDATE SET " +
+            "status = excluded.status, code = excluded.code, external_id = excluded.external_id, " +
+            "error_code = excluded.error_code, data_json = excluded.data_json, " +
+            "audit_complete = excluded.audit_complete",
             new
             {
                 requestId = result.RequestId,
@@ -180,6 +189,31 @@ public sealed class SqliteActionRunStore : IActionRunStore
                 // 0/1 而不是 bool：这一列要被 SQL 直接数，且旧库补列时用的是同一个默认值。
                 auditComplete = auditComplete ? 1 : 0,
             },
+            cancellationToken: ct));
+    }
+
+    /// <summary>
+    /// 条件写：只有「仍是托管且没被结束过」的行才会被更新。
+    /// 两个有权限的人同时点结束，第二个必然拿到 0 行——托管最怕的就是被结束两次
+    /// （第一次说「已收回」，第二次说「接受现状」，审计里两个互相矛盾的结论）。
+    /// </summary>
+    public async ValueTask<bool> TryCloseEscrowAsync(string requestId, string outcome, CancellationToken ct)
+    {
+        using var connection = _connections.Create();
+        var affected = await connection.ExecuteAsync(new CommandDefinition(
+            "UPDATE action_results SET escrow_outcome = @outcome " +
+            "WHERE request_id = @requestId AND status = @escrowed AND escrow_outcome IS NULL",
+            new { requestId, outcome, escrowed = ActionStatuses.Escrowed },
+            cancellationToken: ct));
+        return affected == 1;
+    }
+
+    public async ValueTask<string?> LoadEscrowOutcomeAsync(string requestId, CancellationToken ct)
+    {
+        using var connection = _connections.Create();
+        return await connection.QuerySingleOrDefaultAsync<string?>(new CommandDefinition(
+            "SELECT escrow_outcome FROM action_results WHERE request_id = @requestId",
+            new { requestId },
             cancellationToken: ct));
     }
 

@@ -53,6 +53,49 @@ public sealed record ActionSpec(
     /// 语料没铺够的域别声明，声明了却判不出会被拒绝，而不是放行。
     /// </summary>
     public PolicyBasis? PolicyBasis { get; init; }
+
+    /// <summary>
+    /// 可回收性声明（值见 <see cref="RecallModes"/>）。域写，底座只在托管出口读它。
+    /// 不设默认成「可自动收回」——那会让「没表态」悄悄等于「承诺能自动收回」，
+    /// 而它可能根本没有逆动作。默认 <see cref="RecallModes.Unspecified"/>，
+    /// 底座对未声明的动作不授予任何自动能力。
+    /// </summary>
+    public string RecallMode { get; init; } = RecallModes.Unspecified;
+}
+
+/// <summary>
+/// 一个动作「做完之后能不能收回」的声明。声明是数据、判定是代码：
+/// 域只写取值，底座在托管出口按取值决定允许哪些结束动作。
+///
+/// <para>
+/// 为什么必须有这一格：托管（<see cref="ActionStatuses.Escrowed"/>）只说明「不知道成没成」，
+/// 但它不回答「人能不能把它撤掉」。两者混在一起时，人会对着一个没有逆动作的动作点「已收回」，
+/// 于是审计里多一条不存在的撤销记录——比没有托管更糟。
+/// </para>
+/// </summary>
+public static class RecallModes
+{
+    /// <summary>域没表态。底座按「不允许自动收回」处理，人工结束动作不做能力约束（由人承担并留痕）。</summary>
+    public const string Unspecified = "unspecified";
+
+    /// <summary>有逆动作且允许自动执行（自动补偿本身的开启是另一条裁决，见 ORCH-NOCOMPENSATE-001）。</summary>
+    public const string Automatic = "automatic";
+
+    /// <summary>逆动作存在，但业务上不允许自动执行，只能由人决定。</summary>
+    public const string ManualOnly = "manual_only";
+
+    /// <summary>连逆动作都没有。托管是终点，人只能「接受现状」或「转交别的流程」，不能声称已收回。</summary>
+    public const string Unavailable = "unavailable";
+
+    public static readonly IReadOnlyList<string> All = [Unspecified, Automatic, ManualOnly, Unavailable];
+
+    public static bool IsKnown(string? value)
+        => value is not null && All.Contains(value, StringComparer.Ordinal);
+
+    /// <summary>声明里是否承诺「存在逆动作」。托管出口据此判断能不能出现 rolled_back。</summary>
+    public static bool ClaimsInverse(string? value)
+        => string.Equals(value, Automatic, StringComparison.Ordinal)
+           || string.Equals(value, ManualOnly, StringComparison.Ordinal);
 }
 
 /// <summary>风险等级取值。<b>只用于展示/排序，不是决策枚举</b>，见 <see cref="ActionSpec.RiskLevel"/>。</summary>
@@ -109,10 +152,30 @@ public static class ActionStatuses
     public const string Succeeded = "succeeded";
     public const string Failed = "failed";
     public const string Rejected = "rejected";
-    // Validated 是四道校验的通过态，非终态：表示「允许进入后续审批 / 执行」，不代表动作已成功。
+    // Validated 是五道校验的通过态，非终态：表示「允许进入后续审批 / 执行」，不代表动作已成功。
     public const string Validated = "validated";
     public const string InProgress = "in_progress";
     public const string Pending = "pending";
     public const string Timeout = "timeout";
     public const string Unknown = "unknown";
+
+    /// <summary>
+    /// 托管：副作用已发生或可能已发生，但系统无法判断成没成，因此<b>冻结</b>，等人接手。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="Pending"/> 的区别是这条值的全部意义所在，混用会毁掉「未审批零外呼」：
+    /// <para>
+    /// <b>Pending</b> 是事前——还没碰对方系统，等的是「准不准做」，外部风险为零。
+    /// <b>Escrowed</b> 是事后——已经碰了（或可能碰了），等的是「谁来收场」，外部副作用已存在。
+    /// </para>
+    /// 三条不变量：
+    /// <list type="number">
+    /// <item>不可重放：托管中的请求号仍被幂等挡住，否则会走进「托管→重试→又执行一次」。</item>
+    /// <item>不计入成功：任何统计口径里它都不算绿。</item>
+    /// <item>必须有出口：没有结束路径的托管等于官方认证的黑洞，所以托管必须可查、可被有权限的人结束。</item>
+    /// </list>
+    /// 它不是「失败的一种」：失败表示确定没成，托管表示不知道。人对这两种的反应相反——
+    /// 看到失败会重做，看到托管不会。
+    /// </remarks>
+    public const string Escrowed = "escrowed";
 }

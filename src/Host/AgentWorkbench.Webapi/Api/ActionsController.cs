@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 using PortsActionResult = AgentWorkbench.Ports.ActionResult;
 
 /// <summary>
-/// 提交 → 四道校验 → 挂起等人工 → 同意/拒绝 → 执行 → 终态 + 审计反查。
+/// 提交 → 五道校验 → 挂起等人工 → 同意/拒绝 → 执行 → 终态 + 审计反查。
 ///
 /// 归属只信 Claim：Subject 取当前登录用户，客户端传不了别人的身份（同 CurrentUser 的约定）。
 /// 不做前端页面之外的东西：无管理后台、无通用连接器、无第二个真实动作域。
@@ -24,19 +24,22 @@ public sealed class ActionsController : ControllerBase
     private readonly IActionSubjectProvider _subjects;
     private readonly IActionHistoryQuery _history;
     private readonly IActionSetResolver _resolver;
+    private readonly IEscrowExit _escrows;
 
     public ActionsController(
         IActionRunAdmin service,
         IActionRunStore store,
         IActionSubjectProvider subjects,
         IActionHistoryQuery history,
-        IActionSetResolver resolver)
+        IActionSetResolver resolver,
+        IEscrowExit escrows)
     {
         _service = service;
         _store = store;
         _subjects = subjects;
         _history = history;
         _resolver = resolver;
+        _escrows = escrows;
     }
 
     /// <summary>
@@ -44,7 +47,7 @@ public sealed class ActionsController : ControllerBase
     ///
     /// 只读观察口，与 <c>/api/harness/runs/{id}</c> 同性质——<b>不启动 run、不执行动作、不改任何状态</b>。
     /// 没有它，追溯页只能靠人记住一个 <c>requestId</c> 才能查，等于没有入口。
-    /// 细节（四道闸门结论、外部单号、谁批的）走 <c>/{requestId}/audit</c>，不在这里展开。
+    /// 细节（五道闸门结论、外部单号、谁批的）走 <c>/{requestId}/audit</c>，不在这里展开。
     /// </summary>
     [HttpGet]
     public async Task<IActionResult> Recent(
@@ -98,7 +101,14 @@ public sealed class ActionsController : ControllerBase
     {
         var result = await _store.LoadResultAsync(requestId, cancellationToken);
         if (result is not null)
-            return Ok(ToDto(result));
+        {
+            // 托管单的 status 永远是 escrowed——它不因为人收场而变成成/败（见 EscrowOutcomes）。
+            // 所以「还需不需要人处理」只能靠 escrowOutcome 回答，不接出来就会让人以为它还挂着。
+            var outcome = string.Equals(result.Status, ActionStatuses.Escrowed, StringComparison.Ordinal)
+                ? await _escrows.LoadOutcomeAsync(requestId, cancellationToken)
+                : null;
+            return Ok(ToDto(result, outcome));
+        }
 
         var pending = await _service.LoadPendingRequestAsync(requestId, cancellationToken);
         if (pending is not null)
@@ -190,8 +200,83 @@ public sealed class ActionsController : ControllerBase
             : Ok(ToDto(result));
     }
 
-    private static ActionResultDto ToDto(PortsActionResult result)
-        => new(result.RequestId, result.Status, result.Code, result.ExternalId, result.ErrorCode, result.Data);
+    /// <summary>
+    /// 待处置的托管：已经碰过（或可能碰过）对方系统、但系统判不出成没成的那批。
+    ///
+    /// <para>
+    /// 与 <c>/pending</c> 的区别必须一眼可见，所以字段不合并：那边是「还没碰，等你批」，
+    /// 这边是「已经碰了，等你收场」。<c>outcomes</c> 由 <see cref="EscrowOutcomes.AllowedFor"/> 给出，
+    /// 界面不必自己判断「这个动作撤不撤得回来」。
+    /// </para>
+    /// <para>
+    /// 只读视图，<b>不是待办后台</b>：不分派、不通知、不设超时升级。
+    /// </para>
+    /// </summary>
+    [HttpGet("escrowed")]
+    [Authorize(Roles = "owner")]
+    public async Task<IActionResult> Escrowed(CancellationToken cancellationToken)
+    {
+        var rows = await _escrows.ListOpenAsync(cancellationToken);
+        return Ok(rows.Select(row => new
+        {
+            requestId = row.RequestId,
+            actionKey = row.ActionKey,
+            displayName = row.DisplayName ?? row.ActionKey,
+            subject = row.Subject,
+            code = row.Code,
+            externalId = row.ExternalId,
+            recallMode = row.RecallMode,
+            actionSet = row.ActionSet,
+            arguments = row.Arguments,
+            at = row.At,
+            // 允许的结束动作：单点来自底座规则，不在前端复制一份。
+            outcomes = EscrowOutcomes.AllowedFor(row.RecallMode),
+        }));
+    }
+
+    /// <summary>
+    /// 结束一条托管。三个动作：已收回 / 接受现状 / 转交别的流程。
+    ///
+    /// <para>
+    /// <b>不发起任何外部调用</b>：收回是人在对方系统里做的，这里只记录「谁、何时、依据什么」。
+    /// 若这里真去调对方系统，它就成了第二条执行路径——而执行必须只有一条（动作闸）。
+    /// </para>
+    /// <para>仅 owner：托管的收场是承担后果，不是日常操作。重复结束返回 404 <c>not_escrow</c>。</para>
+    /// </summary>
+    [HttpPost("{requestId}/escrow")]
+    [Authorize(Roles = "owner")]
+    public async Task<IActionResult> CloseEscrow(
+        string requestId,
+        [FromBody] EscrowCloseBody? body,
+        CancellationToken cancellationToken)
+    {
+        if (body is null || string.IsNullOrWhiteSpace(body.Outcome))
+            return BadRequest(new { code = ActionRejectionCodes.EscrowOutcomeInvalid, requestId });
+
+        var approver = User.DisplayName() ?? User.UserId() ?? "unknown";
+        var result = await _escrows.CloseAsync(
+            requestId,
+            body.Outcome,
+            approver,
+            string.IsNullOrWhiteSpace(body.Reason) ? "closed without reason" : body.Reason!,
+            cancellationToken);
+
+        if (result is null)
+            return NotFound(new { code = "not_escrow", requestId });
+
+        if (string.Equals(result.Status, ActionStatuses.Rejected, StringComparison.Ordinal))
+        {
+            return string.Equals(result.Code, ActionRejectionCodes.EscrowNoInverseAction, StringComparison.Ordinal)
+                ? UnprocessableEntity(ToDto(result))
+                : BadRequest(ToDto(result));
+        }
+
+        return Ok(ToDto(result, await _escrows.LoadOutcomeAsync(requestId, cancellationToken)));
+    }
+
+    private static ActionResultDto ToDto(PortsActionResult result, string? escrowOutcome = null)
+        => new(result.RequestId, result.Status, result.Code, result.ExternalId, result.ErrorCode,
+            result.Data, escrowOutcome);
 }
 
 /// <summary>
@@ -208,10 +293,21 @@ public sealed record ActionSubmitBody(
 
 public sealed record ActionRejectBody(string? Reason);
 
+/// <summary>
+/// 结束一条托管。<c>Outcome</c> 取值见 <see cref="EscrowOutcomes"/>；
+/// <c>Reason</c> 会原样进审计，是「依据什么」那一格——写给下一个接手的人看。
+/// </summary>
+public sealed record EscrowCloseBody(string? Outcome, string? Reason);
+
+/// <summary>
+/// 结果 DTO。<c>EscrowOutcome</c> 只在托管单上有意义：
+/// 空 = 仍待处置；有值 = 已由人结束，但<b>状态仍是 escrowed</b>——人的结论不改写业务成没成。
+/// </summary>
 public sealed record ActionResultDto(
     string RequestId,
     string Status,
     string Code,
     string? ExternalId,
     string? ErrorCode,
-    JsonElement Data);
+    JsonElement Data,
+    string? EscrowOutcome = null);

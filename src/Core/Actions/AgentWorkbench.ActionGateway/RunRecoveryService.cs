@@ -101,12 +101,14 @@ public sealed class RunRecoveryService
                 continue;
             }
 
-            // 2. 请求快照坏了：不能猜参数，只能标未知。猜参数去查，等于用编造的单号问对方。
+            // 2. 请求快照坏了：不能猜参数，只能交给人工。猜参数去查，等于用编造的单号问对方。
+            //    注意这里落的是托管而不是「未知」：副作用可能已经发生，而「未知」以前是个
+            //    被清掉记录的终点——人再也看不到它，也就没人能收场。
             var request = PendingRequestCodec.TryDecode(checkpoint.ProgressBlob);
             if (request is null)
             {
-                await SaveUnknownAsync(
-                    checkpoint.RequestId, "checkpoint_unreadable", ct);
+                await SaveUndeterminedAsync(
+                    checkpoint.RequestId, "checkpoint_unreadable", checkpoint.ProgressBlob, ct);
                 undecodable++;
                 continue;
             }
@@ -139,32 +141,45 @@ public sealed class RunRecoveryService
                         request, "recovery", "unresolvable", ActionRejectionCodes.UnknownAction, null, ct))
                     auditFailures++;
 
-                await SaveUnknownAsync(request.RequestId, "action_set_missing", ct);
+                await SaveUndeterminedAsync(
+                    request.RequestId, "action_set_missing", PendingRequestCodec.Encode(request), ct);
                 unresolvable++;
                 continue;
             }
 
-            var recovered = probe.Status == ActionStatuses.Succeeded
-                ? new ActionResult(
+            // 查证同样是三态，不是两态：查到算成，对方明确说没有算没成，其余一律交人。
+            // 以前这里把后两种都写成「未知」并清掉记录——「明确说没有」被记成了不知道，
+            // 而「不知道」又是个没人看得见的终点，两个错叠在一起。
+            var recovered = probe.Status switch
+            {
+                ActionStatuses.Succeeded => new ActionResult(
                     request.RequestId,
                     ActionStatuses.Succeeded,
                     ActionSuccessCodes.VerifiedByQuery,
                     probe.ExternalId,
                     null,
-                    probe.Data)
-                : new ActionResult(
-                    request.RequestId,
-                    ActionStatuses.Unknown,
-                    ActionRejectionCodes.Timeout,
-                    probe.ExternalId,
-                    "verify_inconclusive",
-                    ActionResults.Empty);
+                    probe.Data),
+
+                ActionStatuses.Failed => ActionResults.Fail(request.RequestId, ActionRejectionCodes.Timeout),
+
+                _ => ActionResults.Escrow(request.RequestId, ActionRejectionCodes.VerificationUnavailable),
+            };
 
             if (!await WriteAsync(request, "recovery", recovered.Status, recovered.Code, recovered.ExternalId, ct))
                 auditFailures++;
 
             await _store.SaveResultAsync(recovered, ct);
-            await _store.ResumeAsync(request.RequestId, ct);
+
+            // 托管留在待处置队列里，其余清记录。与动作闸执行段同一条规矩：
+            // 托管不是结论，是等人收场；把记录清掉就等于让它从人眼前消失。
+            if (string.Equals(recovered.Status, ActionStatuses.Escrowed, StringComparison.Ordinal))
+                await _store.SuspendAsync(
+                    request.RequestId,
+                    ActionStatuses.Escrowed,
+                    PendingRequestCodec.Encode(request),
+                    ct);
+            else
+                await _store.ResumeAsync(request.RequestId, ct);
 
             if (recovered.Status == ActionStatuses.Succeeded)
                 verified++;
@@ -176,18 +191,18 @@ public sealed class RunRecoveryService
             scanned, alreadyCompleted, verified, unverified, undecodable, unresolvable, retryLater, auditFailures);
     }
 
-    private async ValueTask SaveUnknownAsync(string requestId, string reason, CancellationToken ct)
+    /// <summary>
+    /// 查不下去时落托管：副作用可能已经发生，而系统问不出结论，只能交人。
+    ///
+    /// <paramref name="progressBlob"/> 用已有快照（坏了也照样存）：列表要靠它显示这是哪件事。
+    /// 存不下时宁可显示得难看，也不能让一条已经碰过对方系统的单子从队列里消失。
+    /// </summary>
+    private async ValueTask SaveUndeterminedAsync(
+        string requestId, string reason, string progressBlob, CancellationToken ct)
     {
-        var unknown = new ActionResult(
-            requestId,
-            ActionStatuses.Unknown,
-            ActionRejectionCodes.Timeout,
-            null,
-            reason,
-            ActionResults.Empty);
-
-        await _store.SaveResultAsync(unknown, ct);
-        await _store.ResumeAsync(requestId, ct);
+        var escrowed = ActionResults.Escrow(requestId, ActionRejectionCodes.VerificationUnavailable);
+        await _store.SaveResultAsync(escrowed with { ErrorCode = reason }, ct);
+        await _store.SuspendAsync(requestId, ActionStatuses.Escrowed, progressBlob, ct);
     }
 
     private async ValueTask<bool> WriteAsync(

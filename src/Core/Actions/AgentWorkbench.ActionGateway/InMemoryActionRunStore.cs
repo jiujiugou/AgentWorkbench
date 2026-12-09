@@ -5,13 +5,16 @@ using AgentWorkbench.Ports;
 /// <summary>
 /// run 状态、幂等去重表与终态缓存的内存实现（底座侧，M1 设计 §6）。
 /// Checkpoint 只存执行进度字节，不存业务单据状态；去重按 request_id。
+///
+/// 同时实现 <see cref="IEscrowStore"/>：托管标记跟着结果行走，语义与 SQLite 实现一致。
 /// </summary>
-public sealed class InMemoryActionRunStore : IActionRunStore
+public sealed class InMemoryActionRunStore : IActionRunStore, IEscrowStore
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, RunCheckpoint> _checkpoints = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ActionResult> _results = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> _auditComplete = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _escrowOutcomes = new(StringComparer.Ordinal);
     private readonly HashSet<string> _claims = new(StringComparer.Ordinal);
 
     public int ClaimAttempts { get; private set; }
@@ -99,6 +102,28 @@ public sealed class InMemoryActionRunStore : IActionRunStore
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>条件写：只有仍开着（托管且未结束过）才写入，语义与 SQLite 实现一致。</summary>
+    public ValueTask<bool> TryCloseEscrowAsync(string requestId, string outcome, CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            if (!_results.TryGetValue(requestId, out var result)
+                || !string.Equals(result.Status, ActionStatuses.Escrowed, StringComparison.Ordinal)
+                || _escrowOutcomes.ContainsKey(requestId))
+                return ValueTask.FromResult(false);
+
+            _escrowOutcomes[requestId] = outcome;
+            return ValueTask.FromResult(true);
+        }
+    }
+
+    public ValueTask<string?> LoadEscrowOutcomeAsync(string requestId, CancellationToken ct)
+    {
+        lock (_gate)
+            return ValueTask.FromResult(
+                _escrowOutcomes.TryGetValue(requestId, out var outcome) ? outcome : null);
+    }
+
     /// <summary>
     /// 某条结果的审计链是否完整；没有这条结果时返回 <c>null</c>。
     /// 内存实现也留这个读口，否则「执行后审计失败要留标记」在测试里只能靠 SQLite 验，
@@ -116,7 +141,12 @@ public sealed class InMemoryActionRunStore : IActionRunStore
     /// </summary>
     public void ClearResults()
     {
-        lock (_gate) _results.Clear();
+        lock (_gate)
+        {
+            _results.Clear();
+            // 收场标记跟着结果行走：结果没了，标记也不可能再有意义。
+            _escrowOutcomes.Clear();
+        }
     }
 
     public void Reset()
@@ -126,6 +156,7 @@ public sealed class InMemoryActionRunStore : IActionRunStore
             _checkpoints.Clear();
             _results.Clear();
             _claims.Clear();
+            _escrowOutcomes.Clear();
             ClaimAttempts = 0;
             SuspendCount = 0;
             ResumeCount = 0;
