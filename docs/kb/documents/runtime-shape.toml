@@ -6,9 +6,24 @@ path = "docs/运行形态与边界.md"
 watch = [
   "src/Host/AgentWorkbench.Webapi/Api/**",
   "src/Host/AgentWorkbench.Webapi/Identity/**",
+  "src/Host/AgentWorkbench.Webapi/Program.cs",
+  "src/Host/AgentWorkbench.Webapi/Action/RunRecoveryWorker.cs",
   "src/Core/Runtime/AgentWorkbench.Runtime.Session/**",
   "src/Core/Actions/AgentWorkbench.ActionGateway/RunRecoveryService.cs",
 ]
+
+# ── 装配：组合根的顺序与后台服务的触发语义
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Program.cs"
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Action/RunRecoveryWorker.cs"
+symbols = ["RunRecoveryWorker"]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Documents/DocumentParseWorker.cs"
+symbols = ["DocumentParseWorker"]
 
 # ── 身份轴：认证之后还有角色这一层
 [[documents.evidence]]

@@ -1,13 +1,108 @@
-# 身份轴的第二层：认证之后，谁能做哪个写操作。
+# 身份与权限 · 契约
 #
-# 这一层此前只靠"记得写"——SettingsController 管的是全部署共用的模型供应商与
-# API 密钥，写端点没有任何角色限制。门禁的作用不是让代码好看，是让"忘了决定"
-# 变成红灯：新增写端点若不加角色，就必须改白名单，而改白名单会被看见。
+# 一份文档一个契约文件：docs/kb/contracts/<与 documents/ 同名>.toml。
+# 字段与禁令见 docs/文档模板/TOML模板.md；这里只列本格契约。
+#
+# 文件末尾两条是历史遗留：它们原先挂在「运行形态与边界」的身份轴与持久化轴上，
+# 内容一直属于身份这条线，随 `docs/core/身份与权限.md` 落定才归位到这里。
+
+[[contract]]
+id = "IDENTITY-CLAIM-001"
+section = "3.1"
+document = "docs/core/身份与权限.md"
+statement = "归属只来自服务端签发的 Claim；请求体不参与。缺任一项直接抛，绝不回退到默认租户或默认用户"
+impl_path = "src/Host/AgentWorkbench.Webapi/Shared/CurrentUser.cs"
+impl_symbols = ["Owner", "TenantIdClaim"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Host/Shared/CurrentUserTests.cs"
+cases = [
+  "Owner_缺租户时抛_绝不回退默认租户",
+  "Owner_缺用户时抛",
+  "Owner_空白租户也算缺_not_只要_claim_存在",
+  "Owner_匿名身份即使带声明也抛",
+  "TenantIdClaim_是对外契约_值不可漂移",
+]
+strength = "纯函数层：四条缺失路径全部抛，没有一条返回默认值；租户声明名被钉成对外契约，改名会红"
+mutation = "把 Owner 的抛改成 `?? \"default\"` → 前四条红；把 tenant_id 的声明名改成 tenant → 最后一条红"
+
+[[contract]]
+id = "IDENTITY-SUBJECT-001"
+section = "3.2"
+document = "docs/core/身份与权限.md"
+statement = "动作主体取登录名而非内部标识；无上下文或未认证时返回空值，不兜底任何默认账号。参数里伪造的身份不作数这一条归动作闸的 ACT-SUBJECT-001"
+impl_path = "src/Host/AgentWorkbench.Webapi/Action/ActionSubjectProvider.cs"
+impl_symbols = ["CurrentSubject"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/ActionSubjectProviderTests.cs"
+cases = ["没有_HttpContext_时返回_null_不兜底", "未认证时返回_null_即使带了_NameIdentifier", "已认证时取登录名"]
+strength = "来源层：无上下文与未认证都返回 null 而不是默认账号；已认证时取登录名而非内部标识"
+mutation = "把返回 null 改成返回固定账号或 NameIdentifier → 前两条红；把登录名改成 NameIdentifier → 第三条红"
+[[contract.evidence]]
+kind = "gap"
+reason = "HTTP 递单入口在主体名为空时回退到内部标识（ActionsController 的 `?? userId`），方向仍 fail-closed（域侧判 deny），但没有一条判据钉住这个回退，错误码会读成「没权限」而不是「身份不明」；未决问题第 5 条"
+
+[[contract]]
+id = "IDENTITY-SCOPE-001"
+section = "3.3"
+document = "docs/core/身份与权限.md"
+statement = "主体、会话标识、输入标识随异步流隔离：并发不串、释放还原、嵌套回到外层，重复释放不破外层"
+impl_path = "src/Host/AgentWorkbench.Webapi/Action/ActionSubjectProvider.cs"
+impl_symbols = ["Begin"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/ActionSubjectProviderTests.cs"
+cases = [
+  "并发作用域互不串号",
+  "嵌套作用域释放后回到外层而不是清空",
+  "重复释放不会把外层一起清掉",
+  "作用域释放后还原到_HTTP_身份",
+  "作用域主体为空时不会盖掉_HTTP_身份",
+]
+strength = "作用域层：并发两路各自成组；嵌套与重复释放都还原到上一层而不是清空；空主体不覆盖 HTTP 身份"
+mutation = "把作用域状态从异步流改成单例字段 → 并发那条红；Dispose 里置 null 而不是还原上一个 → 嵌套与重复释放两条红"
+
+[[contract]]
+id = "IDENTITY-PDP-001"
+section = "3.4"
+document = "docs/core/身份与权限.md"
+statement = "每个业务体系只有一个有效业务权限判定点；底座只收 allow/deny，不认识金额、角色与审批链"
+impl_path = "src/Core/Ports/PortInterfaces.cs"
+impl_symbols = ["IPermissionQuery"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/MultiDomainRoutingTests.cs"
+cases = ["两个域的请求各自走各自的五道闸与执行体"]
+strength = "路由层：两个域各带自己的 PDP 与执行体，请求不串到对方的判定里"
+mutation = "让所有域共用一个 PDP 实例 → 本条红（另一域的判据会作用到本域请求上）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/DefaultDenyComponentsTests.cs"
+cases = ["默认权限查询一律拒绝"]
+strength = "默认实现层：没有接线时第 2 道直接拒，fail-closed"
+mutation = "把默认权限查询改成放行 → 本条红"
+
+[[contract]]
+id = "EVIDENCE-SCOPE-001"
+section = "3.6"
+document = "docs/core/身份与权限.md"
+statement = "证据由产出它的工具自己交进本次作答的作用域；只留最后一次有效检索，空结果不覆盖基准，作用域外静默丢弃"
+impl_path = "src/Host/AgentWorkbench.Webapi/Knowledge/KnowledgeEvidenceScope.cs"
+impl_symbols = ["Add", "Last"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Host/Knowledge/KnowledgeEvidenceScopeTests.cs"
+cases = ["两次登记只留最后一次", "空结果不覆盖已有基准", "并发作用域互不串", "作用域外登记不抛也不留存"]
+strength = "作用域层：合并会撞号所以只留最后一次；空结果不清空；并发两路各自成组；作用域外不抛也不留存"
+mutation = "把 Last 改成累积合并 → 第一条红；空结果时清空 → 第二条红；去掉作用域判断直接写静态字段 → 第三、四条红"
+
+# ── 历史遗留（内容属身份线，随本篇归位；DOC-STATUS-CAS-001 留在形态文档的持久化轴）
 
 [[contract]]
 id = "IDENTITY-WRITE-ROLE-001"
-section = "角色边界"
-document = "docs/运行形态与边界.md"
+section = "3.5"
+document = "docs/core/身份与权限.md"
 statement = "对外写操作必须显式回答「谁可以做」：带 Roles 的授权、显式匿名、或在白名单里并写明理由；白名单陈旧条目同样报错"
 impl_path = "src/Host/AgentWorkbench.Webapi/Api/SettingsController.cs"
 impl_symbols = ["SettingsController"]
@@ -16,10 +111,7 @@ kind = "test"
 path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
 cases = ["写端点必须显式声明角色"]
 strength = "扫 Api/ 源码：每个 [HttpPost/Put/Patch/Delete] 检查类级或方法级 [Authorize(Roles=...)]、方法级 [AllowAnonymous]、或白名单；同时断言扫到的写端点数 > 0（防空扫恒真）与白名单无陈旧条目"
-mutation = "去掉 SettingsController 类级 [Authorize(Roles=...)] → 红并点名 7 个写端点；降成裸 [Authorize] → 同样红（证明查的是 Roles 不是 Authorize）；白名单塞一个不存在的方法 → 陈旧条目断言红（三条均实测 2026-12-06）"
-
-# 文档状态的条件更新：两个没有客户端的执行体（解析 Worker 与 HTTP 重解析/删除）改同一行。
-# 挂在身份文档下不是归属分类，是「认证之后的写权限如何不被并发架空」的延续。
+mutation = "去掉 SettingsController 类级 [Authorize(Roles=...)] → 红并点名写端点；降成裸 [Authorize] → 同样红（证明查的是 Roles 不是 Authorize）；白名单塞一个不存在的方法 → 陈旧条目断言红（三条均实测 2026-12-06）"
 
 [[contract]]
 id = "DOC-STATUS-CAS-001"
