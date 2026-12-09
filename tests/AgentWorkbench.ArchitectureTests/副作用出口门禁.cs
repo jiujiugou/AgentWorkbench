@@ -13,7 +13,7 @@ namespace AgentWorkbench.ArchitectureTests;
 /// </summary>
 /// <remarks>
 /// <para>这条主张的可证伪形态是：<b>全仓只有 ActionRunService 直接调用 IActionExecutor.ExecuteAsync</b>。
-/// 任何工具、宿主端点或领域适配器若自己调执行体，就绕过了四道闸与幂等领取。</para>
+/// 任何工具、宿主端点或领域适配器若自己调执行体，就绕过了五道闸与幂等领取。</para>
 /// <para>与 ContextBoundaryTests / HubAuthorizationTests 同类：零生产引用、扫源码文本，是弱一档的结构断言——
 /// 守得住「有没有第二处调用」，守不住「这处调用写得对不对」，后者归 S05–S08 的行为判据。</para>
 /// </remarks>
