@@ -6,7 +6,7 @@ using Xunit;
 namespace AgentWorkbench.UnitTests.Core.Actions;
 
 /// <summary>
-/// ActionRunService：一次动作 run 的编排（四道校验 → 审批 → 幂等领取 → 执行 → 查证 → 收口）。
+/// ActionRunService：一次动作 run 的编排（五道校验 → 审批 → 幂等领取 → 执行 → 查证 → 收口）。
 /// 本文件只覆盖「挂起 / 待办」这一格，即 <c>SubmitDeferredAsync</c> 写进 store 的东西
 /// 能不能被人再取回来、以及这一格在审计里说不说得清。
 /// </summary>
@@ -63,7 +63,7 @@ public sealed class ActionRunServiceTests
         Assert.False(string.IsNullOrWhiteSpace(pending.Result));
     }
 
-    // 负控：让 GateAsync 不做四道校验直通 → 本条红（未通过校验的请求也会被挂起）。
+    // 负控：让 GateAsync 不做五道校验直通 → 本条红（未通过校验的请求也会被挂起）。
     [Fact]
     public async Task 校验未通过的请求不会被挂起()
     {
@@ -76,7 +76,7 @@ public sealed class ActionRunServiceTests
     }
 
     /// <summary>
-    /// 四道校验里任何一道不给过，执行体一次都不许被调用。
+    /// 五道校验里任何一道不给过，执行体一次都不许被调用。
     /// </summary>
     /// <remarks>
     /// 这条为什么放在这里、而不是放在 <see cref="FailClosedActionGatewayTests"/>：
@@ -84,7 +84,7 @@ public sealed class ActionRunServiceTests
     /// 在网关那里断言「零调用」是结构上恒真的空话。执行体真正挂在
     /// <see cref="ActionRunService"/> 上，所以「校验不过就不执行」只在编排层才可能被证伪。
     ///
-    /// 四个用例覆盖四道各自拒绝的那一支，外加一道审计写不进去的 fail-closed 分支——
+    /// 四个用例覆盖 Schema / Permission / BusinessRule / Audit 各自拒绝的那一支（制度闸的拒绝分支由 PolicyGateTests 的 P4–P6 覆盖），外加一道审计写不进去的 fail-closed 分支——
     /// 那一支最容易出问题：把写入失败当成写成功继续往下走，执行体就会被调起来。
     /// </remarks>
     // 负控：把 GateAsync 里 `return gate;` 改成 `return null;` → 四条全红（拒绝后照旧执行）。
@@ -131,7 +131,7 @@ public sealed class ActionRunServiceTests
         return new ActionRequest("req-1", "wang", "test.submit", doc.RootElement.Clone(), "req-1");
     }
 
-    /// <summary>只服务本文件几条判据的最小动作集：四道校验各自可配，执行体只数调用次数。</summary>
+    /// <summary>只服务本文件几条判据的最小动作集：五道校验各自可配，执行体只数调用次数。</summary>
     private sealed class FixedActionSet : IActionSet
     {
         public FixedActionSet(bool allowRule, bool allowSchema = true, bool allowPermission = true)
@@ -174,7 +174,7 @@ public sealed class ActionRunServiceTests
 
         public IActionExecutor Executor { get; } = new CountingExecutor();
 
-        /// <summary>执行体被调用了几次。四道校验拒绝、或走挂起路径时，这个数必须是 0。</summary>
+        /// <summary>执行体被调用了几次。五道校验拒绝、或走挂起路径时，这个数必须是 0。</summary>
         public int ExecutorCalls => ((CountingExecutor)Executor).Calls;
 
         public IApprovalGate Approvals { get; } = new NoApproval();

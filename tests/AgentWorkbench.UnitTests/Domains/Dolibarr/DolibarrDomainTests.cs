@@ -9,7 +9,7 @@ namespace AgentWorkbench.UnitTests.Domains.Dolibarr;
 /// Dolibarr 动作域（本机 24.0.3 采购链七能力）的单元测试。
 ///
 /// 这一组测试守的是「域自己声明的语义」，不是「HTTP 能不能通」：
-/// - 每种拒绝都必须在<b>发出请求之前</b>发生（HttpCallCount == 0），否则「四道闸不过零外呼」是空话；
+/// - 每种拒绝都必须在<b>发出请求之前</b>发生（HttpCallCount == 0），否则「五道闸不过零外呼」是空话；
 /// - 参数翻译按对方真实字段名（subprice / fk_product / origin_line_id）逐字断言；
 /// - 校验动作必须回查，否则 Data 里的 status 是对方回执而不是事实。
 /// 真连测试在 ApplicationTests 的 DolibarrLiveTests 里，走环境变量开关，不在这里。

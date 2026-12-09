@@ -13,7 +13,7 @@ public sealed class AnyActionSpecRegistry : IActionSpecRegistry
             new ActionSpec(actionKey, "default", true, ActionPrimitives.Submit)
             {
                 DisplayName = "未注册动作",
-                Description = "零配置占位规格。四道校验默认全拒绝，本规格不应被真正执行。",
+                Description = "零配置占位规格。五道校验默认全拒绝，本规格不应被真正执行。",
                 RiskLevel = RiskLevels.Critical,
                 RequiresApproval = true,
                 Version = "0",
@@ -51,7 +51,7 @@ public sealed class UnavailableTraceSink : ITraceSink
 
 /// <summary>
 /// 空执行体：零配置装配里即使有人绕到执行那一格，也只会拿到 <c>executor_missing</c>。
-/// 本类按设计永不被调用（四道校验在它之前就全拒），因此不提供调用计数——
+/// 本类按设计永不被调用（五道校验在它之前就全拒），因此不提供调用计数——
 /// 计数器永远为 0，只会成为一条没人读的死代码。
 /// </summary>
 public sealed class NoExecutor : IActionExecutor
@@ -61,7 +61,7 @@ public sealed class NoExecutor : IActionExecutor
 }
 
 /// <summary>
-/// 零配置装配：四道校验与轨迹通道全部拒绝，执行体为空。
+/// 零配置装配：五道校验与轨迹通道全部拒绝，执行体为空。
 /// 拿掉模型、让模型吐畸形 JSON、或什么都不注入，结果都是 Rejected，且 executor 零调用。
 /// </summary>
 public static class FailClosedDefaults

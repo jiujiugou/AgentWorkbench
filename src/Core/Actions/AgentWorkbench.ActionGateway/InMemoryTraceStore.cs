@@ -17,7 +17,7 @@ public sealed class InMemoryTraceStore : ITraceSink, IAuditQuery, IActionHistory
     /// <summary>
     /// 只让某一个阶段的写入失败；<c>null</c> 表示全部成功。
     /// <para>
-    /// 用来区分「审计整体不可用」与「某一笔写失败」：前者在第四道闸就被拒绝，
+    /// 用来区分「审计整体不可用」与「某一笔写失败」：前者在审计闸就被拒绝，
     /// 动作根本进不了执行段；而「执行后那一笔失败」必须靠阶段级故障才模拟得出来。
     /// </para>
     /// </summary>

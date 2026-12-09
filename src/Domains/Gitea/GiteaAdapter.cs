@@ -27,7 +27,7 @@ public sealed class GiteaAdapter : IActionExecutor
     /// </summary>
     private readonly Lazy<IGiteaTransport> _transport;
 
-    /// <summary>调用计数，供「四道不过零外部调用」「未审批零外部调用」做行为断言。</summary>
+    /// <summary>调用计数，供「五道不过零外部调用」「未审批零外部调用」做行为断言。</summary>
     public int HttpCallCount { get; private set; }
 
     public GiteaAdapter(GiteaOptions options, IGiteaTransport? transport = null)

@@ -11,7 +11,7 @@ internal sealed record PendingRequest(
     string? IdempotencyKey);
 
 /// <summary>
-/// 把已通过四道校验的 ActionRequest 编成 Checkpoint 的 ProgressBlob，供人工审批后恢复执行。
+/// 把已通过五道校验的 ActionRequest 编成 Checkpoint 的 ProgressBlob，供人工审批后恢复执行。
 ///
 /// 边界说明（ADR 0017 §四）：这里存的是**框架执行进度**（待恢复的输入、已过的校验阶段），
 /// 不是业务单据状态。单据状态在业务库，两者不混写。参数对底座仍是原始 JSON 文本，不解析字段含义。

@@ -9,7 +9,7 @@ namespace AgentWorkbench.UnitTests.Domains.Procurement;
 
 /// <summary>
 /// 合成采购动作域的全量单元测试（第二部分：域接进真实底座与编排后的整链）。
-/// 三层真件：真 ActionGateway（四道闸 + 批后复查 + 幂等）+ 真 InMemoryActionRunStore
+/// 三层真件：真 ActionGateway（五道闸 + 批后复查 + 幂等）+ 真 InMemoryActionRunStore
 /// + 真 ActionOrchestrator；只有审计通道是记录假件。
 /// 验的是「域声明的语义能否被编排正确串成一次可复核流程」——不是域自己能不能跑。
 /// </summary>

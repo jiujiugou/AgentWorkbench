@@ -16,7 +16,7 @@ namespace AgentWorkbench.Tools.Mcp;
 /// </para>
 /// <para>
 /// 为什么要卡在这一层：MCP 工具一旦出现在模型目录里，模型就会直接调它，
-/// 而直接调用不经过 <c>ActionGateway</c> 的四道闸（Schema / 权限 / 业务规则 / 审批）。
+/// 而直接调用不经过 <c>ActionGateway</c> 的五道闸（Schema / 权限 / 业务规则 / 制度依据 / 审计）。
 /// 所以「暴露给模型的能力」必须等于「我们声明过、且没有副作用的那些」，
 /// 不能等于「这个 server 装了什么」。
 /// </para>

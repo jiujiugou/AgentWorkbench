@@ -14,7 +14,7 @@ namespace AgentWorkbench.UnitTests.Core.Tools.Builtin;
 /// <list type="number">
 /// <item><b>参数只做格式判断、原样透传</b>——业务含义归动作域的 Schema 校验，工具不替它判。</item>
 /// <item><b>身份只从登录态取</b>——工具参数里写了 subject 也读不到。这条最要紧：
-/// 一旦允许模型自带身份，「谁批的、谁下的单」全部作废，四道校验的权限那道就成了摆设。</item>
+/// 一旦允许模型自带身份，「谁批的、谁下的单」全部作废，五道校验的权限那道就成了摆设。</item>
 /// <item><b>请求号的三个来源项只能来自宿主作用域</b>——会话号与客户端编号写进参数也不作数，
 /// 否则模型可以自己指定「这是同一次输入」，把去重表绕过去。</item>
 /// </list>
@@ -210,7 +210,7 @@ public sealed class ProposeActionToolTests
         }
     }
 
-    /// <summary>只提供一份能力清单；本文件不验四道校验，其余端口给最简实现。</summary>
+    /// <summary>只提供一份能力清单；本文件不验五道校验，其余端口给最简实现。</summary>
     private sealed class SingleActionSet : IActionSet
     {
         public string Name => "UnitTestActionSet";
@@ -253,19 +253,19 @@ public sealed class ProposeActionToolTests
         private sealed class UnusedSchema : ISchemaValidator
         {
             public ValueTask<SchemaDecision> ValidateAsync(ActionSpec spec, ActionRequest request, CancellationToken ct)
-                => throw new InvalidOperationException("本文件不该走到四道校验");
+                => throw new InvalidOperationException("本文件不该走到五道校验");
         }
 
         private sealed class UnusedPermission : IPermissionQuery
         {
             public ValueTask<PermissionDecision> QueryAsync(PermissionQuery query, CancellationToken ct)
-                => throw new InvalidOperationException("本文件不该走到四道校验");
+                => throw new InvalidOperationException("本文件不该走到五道校验");
         }
 
         private sealed class UnusedRule : IBusinessRule
         {
             public ValueTask<RuleDecision> EvaluateAsync(ActionRequest request, CancellationToken ct)
-                => throw new InvalidOperationException("本文件不该走到四道校验");
+                => throw new InvalidOperationException("本文件不该走到五道校验");
         }
 
         private sealed class UnusedExecutor : IActionExecutor

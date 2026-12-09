@@ -69,7 +69,7 @@ builder.Services.AddNitroMemoryPersistence(builder.Configuration);
 builder.Services.AddNitroObservability();
 builder.Services.AddNitroExecutionControl(builder.Configuration);
 builder.Services.AddNitroAgentHarness(builder.Configuration);
-// M1 受控动作链：四道校验 → 挂起审批 → 执行 → 审计。换域只改 Actions:ActionSet。
+// M1 受控动作链：五道校验 → 挂起审批 → 执行 → 审计。换域只改 Actions:ActionSet。
 builder.Services.AddNitroActions(builder.Configuration);
 
 // MaximumParallelInvocationsPerClient 默认 1：同一连接上的 Hub 方法是串行的。

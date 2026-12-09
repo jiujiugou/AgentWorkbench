@@ -38,7 +38,7 @@ public sealed class MultiDomainRoutingTests
     }
 
     /// <summary>
-    /// 没有任何域声明的动作键：拒绝码是 unknown_action，且四道闸与执行体零调用。
+    /// 没有任何域声明的动作键：拒绝码是 unknown_action，且五道闸与执行体零调用。
     /// 会红：把 Resolve 的 null 改成「回退到第一个域」——
     /// 那样拒绝码会变成 spec_not_found，且第一道闸的 CallCount 变成 1。
     /// </summary>
@@ -57,7 +57,7 @@ public sealed class MultiDomainRoutingTests
     }
 
     /// <summary>
-    /// 两个域各走各的：写动作、四道闸、权限查询都落在各自域上。
+    /// 两个域各走各的：写动作、五道闸、权限查询都落在各自域上。
     /// 会红：把 ActionRunService 改回构造时 FromActionSet 固定一个域——
     /// 第二个域那条请求会在第一个域的清单里查不到，状态变成 Rejected。
     /// </summary>

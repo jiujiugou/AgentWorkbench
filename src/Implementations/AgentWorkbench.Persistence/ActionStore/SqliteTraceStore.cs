@@ -8,7 +8,7 @@ namespace AgentWorkbench.Persistence.ActionStore;
 /// <see cref="ITraceSink"/> / <see cref="IAuditQuery"/> / <see cref="IActionHistoryQuery"/> 的 SQLite 实现：
 /// 重启后审计轨迹仍在。
 ///
-/// 写不进去必须返回 false（fail-closed）：第四道校验依赖这个结论拒绝动作，
+/// 写不进去必须返回 false（fail-closed）：审计校验依赖这个结论拒绝动作，
 /// 数据库异常绝不能被当成「留痕成功」而放行。
 /// <c>Available=false</c> 保留下来，用来验证这条门禁在落库实现上同样生效。
 /// </summary>

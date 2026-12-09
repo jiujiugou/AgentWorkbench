@@ -6,7 +6,7 @@ using Xunit;
 namespace AgentWorkbench.UnitTests.Core.Actions;
 
 /// <summary>
-/// PendingRequestCodec：把已过四道校验的 <see cref="ActionRequest"/> 编成 checkpoint 的 ProgressBlob，
+/// PendingRequestCodec：把已过五道校验的 <see cref="ActionRequest"/> 编成 checkpoint 的 ProgressBlob，
 /// 审批后据此恢复执行。
 /// </summary>
 /// <remarks>

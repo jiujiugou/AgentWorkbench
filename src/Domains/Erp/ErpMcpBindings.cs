@@ -7,7 +7,7 @@ using AgentWorkbench.Ports;
 /// </summary>
 /// <remarks>
 /// 这份文件是四个动作的执行翻译表：<c>erp.query</c> / <c>erp.draft</c> / <c>erp.submit</c> / <c>erp.cancel</c>
-/// 的规格、四道闸、审计都不变，这里只说「到了执行体，调哪个工具、参数怎么对应」。
+/// 的规格、五道闸、审计都不变，这里只说「到了执行体，调哪个工具、参数怎么对应」。
 /// <para>
 /// 字段全部是声明，不含判定：允不允许仍由 <c>ErpPermissionPdp</c> 与 <c>ErpBusinessRule</c> 回答。
 /// 写死常量（<c>doctype</c> / <c>docstatus</c>）由绑定持有，请求不能覆盖 —— 所以「提交」不可能顺手改金额，

@@ -106,7 +106,7 @@ public sealed class DefaultDenyComponentsTests
 
     /// <summary>
     /// 换一个能写成功的轨迹通道后，零配置仍然拒绝——这一次拒的是 Schema 那道，
-    /// 说明「零配置全拒」不是靠审计通道缺失蒙出来的，四道校验本身也全是拒绝。
+    /// 说明「零配置全拒」不是靠审计通道缺失蒙出来的，五道校验本身也全是拒绝。
     /// </summary>
     // 负控：把 DenyAllSchemaValidator 的 false 改成 true → 本条红（会一路放行到 validated）。
     [Fact]

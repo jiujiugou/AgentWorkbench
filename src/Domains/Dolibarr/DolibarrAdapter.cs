@@ -21,7 +21,7 @@ public sealed class DolibarrAdapter : IActionExecutor
     private readonly DolibarrOptions _options;
     private readonly Lazy<IDolibarrTransport> _transport;
 
-    /// <summary>调用计数，供「四道不过零外部调用」「未审批零外部调用」做行为断言。</summary>
+    /// <summary>调用计数，供「五道不过零外部调用」「未审批零外部调用」做行为断言。</summary>
     public int HttpCallCount { get; private set; }
 
     public DolibarrAdapter(DolibarrOptions options, IDolibarrTransport? transport = null)

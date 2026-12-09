@@ -19,7 +19,7 @@ namespace AgentWorkbench.Tools.Builtin;
 ///    取不到身份直接拒绝，不往下递。
 /// 3. 只调 <see cref="IActionRunSubmitter.SubmitDeferredAsync"/> 这一个既有入口，
 ///    返回给模型的只有结论码与 requestId，不回业务数据、不回外部单号。
-///    四道网关、挂起、幂等、审计的顺序一概不在这里重排。
+///    五道网关、挂起、幂等、审计的顺序一概不在这里重排。
 ///    依赖的是提交面而不是处置面：本类<b>编译期就拿不到</b> <see cref="IActionRunAdmin.ApproveAsync"/>。
 /// </summary>
 public sealed class ProposeActionTool : IAgentToolProvider

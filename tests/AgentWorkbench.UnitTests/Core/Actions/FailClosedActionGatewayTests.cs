@@ -6,7 +6,7 @@ using Xunit;
 namespace AgentWorkbench.UnitTests.Core.Actions;
 
 /// <summary>
-/// FailClosedActionGateway：四道校验（Schema → Permission → BusinessRule → Audit）严格按序、逐道落痕。
+/// FailClosedActionGateway：五道校验（Schema → Permission → BusinessRule → Policy → Audit）严格按序、逐道落痕。
 /// </summary>
 /// <remarks>
 /// 本文件补的是「每一道都要在审计里说得清」这一格：阶段、结论（allow / deny / written）与理由

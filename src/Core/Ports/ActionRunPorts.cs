@@ -1,7 +1,7 @@
 namespace AgentWorkbench.Ports;
 
 /// <summary>
-/// 动作运行<b>提交面</b>：把一张已构造好的请求交给收单入口，四道校验、挂起、幂等、审计的顺序全在实现里。
+/// 动作运行<b>提交面</b>：把一张已构造好的请求交给收单入口，五道校验、挂起、幂等、审计的顺序全在实现里。
 /// <para>
 /// 只有这一个方法，是刻意的：模型侧的 <c>propose_action</c> 工具只该拿到提交能力。
 /// 合并成一个「什么都能干」的接口，等于让工具顺手就能调到 <see cref="IActionRunAdmin.ApproveAsync"/> ——
@@ -13,7 +13,7 @@ public interface IActionRunSubmitter
 {
     /// <summary>
     /// 提交一次动作。<b>需要审批的动作在这里挂起并返回待审结论，此刻外部一次都没被调用</b>；
-    /// 不需要审批的当场走完四道并执行。
+    /// 不需要审批的当场走完五道并执行。
     /// </summary>
     ValueTask<ActionResult> SubmitDeferredAsync(ActionRequest request, CancellationToken ct);
 }
