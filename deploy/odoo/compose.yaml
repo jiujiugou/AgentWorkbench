@@ -1,0 +1,53 @@
+# 第二业务体系（人事组织）的本地验收环境：Odoo 18 Community + PostgreSQL 16。
+#
+# 定位：这是「被接入的那一方」，不是我们的产品。它必须保持原样——
+# 不加字段、不加接口、不加幂等键（AC-03），我们的适配器去迁就它。
+#
+# 端口只绑 127.0.0.1：外面用 SSH 隧道访问。
+#   ssh -L 8069:127.0.0.1:8069 <user>@<host>
+# 不绑公网、不绑域名 → 不需要备案，也不需要证书。
+#
+# 4G 内存的关键三处：workers=2、limit_memory_soft/hard、PG shared_buffers=256MB。
+# 详情见同目录 odoo.conf 的注释。
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: odoo
+      # 仅本机回环可达；要改密码就同时改这里和 odoo.conf 的 db_password。
+      POSTGRES_PASSWORD: odoo_local_only
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    # 默认配置是按「有大内存的专用库机」调出来的，4G 机器上会挤占 Odoo 的额度。
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - max_connections=40
+      - -c
+      - work_mem=8MB
+
+  odoo:
+    image: odoo:18.0
+    restart: unless-stopped
+    depends_on:
+      - db
+    ports:
+      - "127.0.0.1:8069:8069"   # 主 HTTP / JSON-RPC
+      - "127.0.0.1:8072:8072"   # websocket / longpolling（workers > 0 时才用）
+    volumes:
+      - odoo-data:/var/lib/odoo
+      - ./odoo.conf:/etc/odoo/odoo.conf:ro
+      - ./addons:/mnt/extra-addons
+    environment:
+      HOST: db
+      USER: odoo
+      PASSWORD: odoo_local_only
+
+volumes:
+  pg-data:
+  odoo-data:
