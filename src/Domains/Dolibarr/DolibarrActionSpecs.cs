@@ -13,16 +13,24 @@ namespace AgentWorkbench.Dolibarr;
 /// → 收货单（挂采购单行）→ 校验收货（按配置入库）。
 ///
 /// 风险等级只用于展示/排序，决策只看 RequiresApproval 与 PDP/业务规则结论。
+///
+/// <para>
+/// 动作键一律带 <c>dolibarr.</c> 前缀。这不是洁癖：2016-12-09 之前它们是裸的
+/// （<c>supplier.query</c> / <c>order.create</c>），当时全仓只有这一家用裸名字，
+/// 所以不冲突。但多域联用一旦打开，<c>ActionSetRegistry</c> 遇到同名键会直接抛、
+/// 让宿主起不来——这是它对的设计，代价是改名要趁早。七个键现在改是七行，
+/// 等第三个域带着 <c>product.query</c> 进来，就要同时改配置、流程、前端与判据。
+/// </para>
 /// </summary>
 public static class DolibarrActionSpecs
 {
-    public const string SupplierQueryKey = "supplier.query";
-    public const string ProductQueryKey = "product.query";
-    public const string OrderCreateKey = "supplierorder.create";
-    public const string OrderValidateKey = "supplierorder.validate";
-    public const string OrderQueryKey = "supplierorder.query";
-    public const string ReceptionCreateKey = "reception.create";
-    public const string ReceptionValidateKey = "reception.validate";
+    public const string SupplierQueryKey = "dolibarr.supplier.query";
+    public const string ProductQueryKey = "dolibarr.product.query";
+    public const string OrderCreateKey = "dolibarr.supplierorder.create";
+    public const string OrderValidateKey = "dolibarr.supplierorder.validate";
+    public const string OrderQueryKey = "dolibarr.supplierorder.query";
+    public const string ReceptionCreateKey = "dolibarr.reception.create";
+    public const string ReceptionValidateKey = "dolibarr.reception.validate";
 
     public const string SupplierQuerySchemaId = "dolibarr.schema.supplier.query";
     public const string ProductQuerySchemaId = "dolibarr.schema.product.query";
