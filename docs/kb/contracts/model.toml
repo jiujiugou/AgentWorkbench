@@ -1,0 +1,132 @@
+# 模型接入 · 契约
+#
+# 一份文档一个契约文件：docs/kb/contracts/<与 documents/ 同名>.toml。
+# 字段与禁令见 docs/文档模板/TOML模板.md；这里只列本格契约。
+
+[[contract]]
+id = "MODEL-ENDPOINT-001"
+section = "3.2"
+document = "docs/core/模型接入.md"
+statement = "端点解析只回答「调哪家、哪个模型」；数据库与配置都不可用时返回空值而不是抛异常，让「模型未配置」成为调用方可判定的状态"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ChatClientFactory.cs"
+impl_symbols = ["ResolveAsync", "ChatEndpoint"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/模型运行时端口.cs"
+cases = [
+  "无激活供应商且配置未就绪时_返回null而不是抛异常",
+  "无激活供应商但配置就绪时_走配置兜底",
+  "调用方指定模型时_覆盖端口与配置",
+  "没有默认模型时_取模型列表首个_不跳到配置",
+  "模型列表也为空时_模型名取配置兜底_地址仍来自数据库",
+]
+strength = "端口层：四级回退链逐级钉住；无端点返回 null 而非抛异常，配置兜底与数据库来源标识各自成立"
+mutation = "把末尾的 return null 改成抛异常或返回空对象 → 第一条红；把回退顺序改成跳过供应商默认模型 → 第四条红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Harness/AgentHarnessServiceTests.cs"
+cases = ["未配置模型也要留一条可查询的model_unavailable轨迹"]
+strength = "调用方层：null 被归类成 model_unavailable 并留下一条可查轨迹，不是静默失败"
+mutation = "把 null 当成功继续建 agent → 本条红"
+
+[[contract]]
+id = "MODEL-CACHE-001"
+section = "3.3"
+document = "docs/core/模型接入.md"
+statement = "客户端按 (地址, 密钥, 模型) 三元组复用：任一维变化即换实例，密钥进缓存键，因此换密钥不会继续用旧凭据"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ChatClientFactory.cs"
+impl_symbols = ["GetClient"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ChatClientFactoryTests.cs"
+cases = [
+  "同一地址密钥与模型_复用同一个客户端实例",
+  "同一地址换模型名_得到新的客户端实例",
+  "同一地址换密钥_得到新的客户端实例",
+  "空密钥也能建出客户端",
+]
+strength = "缓存层：同三元组同实例；换模型、换密钥各换实例；空密钥端点仍可建客户端"
+mutation = "把 key 里的密钥段去掉 → 换密钥那条红（会继续用旧凭据）；把 key 改成只含地址 → 换模型那条红"
+
+[[contract]]
+id = "MODEL-TIMEOUT-001"
+section = "3.5"
+document = "docs/core/模型接入.md"
+statement = "单次请求超时按尝试独立计时，超时转成专门的超时异常，与 run 级墙钟可区分；0 表示不限"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeChatClient.cs"
+impl_symbols = ["GetResponseAsync", "CreateTimeoutSource"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeChatClientTests.cs"
+cases = ["单次请求超时转成TimeoutException"]
+strength = "约束层：外部令牌未取消却收到取消 → 转专门超时异常，不与调用方取消混为一谈"
+mutation = "把超时直接抛 OperationCanceledException → 本条红（会和调用方取消分不开）"
+
+[[contract]]
+id = "MODEL-RETRY-001"
+section = "3.6"
+document = "docs/core/模型接入.md"
+statement = "只有连接类错误与 408/429/5xx 才重试；非瞬时错误一次都不重试；退避受调用方原始令牌取消"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeChatClient.cs"
+impl_symbols = ["IsTransient", "BackoffAsync", "GetResponseAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeChatClientTests.cs"
+cases = [
+  "瞬时错误重试一次后成功",
+  "重试次数用尽后抛出最后一次异常",
+  "非瞬时错误一次都不重试",
+  "IO传输中断会重试",
+  "套接字错误会重试",
+  "限流与5xx状态码会重试",
+  "客户端错误状态码不重试",
+  "重试时复用同一批消息_不会因一次性枚举而拿到空序列",
+]
+strength = "约束层：四类瞬时错误各自重试、两类非瞬时一次都不重试；消息被物化所以重试不会拿到空序列"
+mutation = "把 IsTransient 改成恒真 → 「非瞬时错误一次都不重试」与「客户端错误状态码不重试」两条红；把消息直接透传不物化 → 最后一条红"
+
+[[contract]]
+id = "MODEL-STREAM-001"
+section = "3.7"
+document = "docs/core/模型接入.md"
+statement = "流式请求只在尚未吐出任何增量时重试；一旦开始产出就不再重试，避免重复半截回答"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeChatClient.cs"
+impl_symbols = ["GetStreamingResponseAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeChatClientTests.cs"
+cases = ["流式在吐出首个增量之前的失败可以重试", "流式已吐出增量后的失败不再重试", "流式用量跨帧累加"]
+strength = "流式路径：首增量前后各一条，把「能否重试」的分界钉在 yielded 上；用量跨帧累加"
+mutation = "去掉 yielded 判断 → 第二条红（已吐出增量后仍会重试）"
+
+[[contract]]
+id = "MODEL-USAGE-001"
+section = "3.8"
+document = "docs/core/模型接入.md"
+statement = "用量只计数不判定；请求数按实际发出的尝试计，token 分项累加，未上报时只保留请求数"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelUsageMeter.cs"
+impl_symbols = ["RecordRequest", "RecordUsage", "Snapshot"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelUsageMeterTests.cs"
+cases = [
+  "记录一次请求只增加请求数_不动token",
+  "未上报用量时只保留请求数",
+  "只回传输入token时_输出计数保持不变",
+  "多次上报的token按分项累加",
+  "并发记录时请求数与token一个都不丢",
+  "快照反映调用时刻的累计值",
+]
+strength = "计数层：分项累加与缺失项跳过都钉住；并发累加一条不丢；快照取的是调用时刻而不是最终值"
+mutation = "把 Interlocked 换成普通自增 → 并发那条红；缺失项按 0 覆盖已有值 → 第二、三条红"
+
+[[contract]]
+id = "MODEL-GATE-001"
+section = "4."
+document = "docs/core/模型接入.md"
+statement = "在途并发闸门应真正限制跨请求的并发调用数；当前装配下闸门是实例级而实例每请求新建，限流不生效"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeChatClient.cs"
+impl_symbols = ["_gate"]
+[[contract.evidence]]
+kind = "gap"
+reason = "闸门是约束层的实例字段，而装配路径每次调用各包一个新实例（AgentHarnessService 里 Wrap 紧跟 GetClient），因此每个请求各自拿满许可、跨请求永不阻塞。单测「并发上限为1时后到的请求排队等待」只证明单实例内有效，不能证明生产装配下生效；未决问题第 1 条"

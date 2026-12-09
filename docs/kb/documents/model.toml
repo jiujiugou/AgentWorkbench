@@ -1,0 +1,83 @@
+# 模型接入（14 格之「模型接入」）
+# 字段含义见 docs/文档模板/TOML模板.md。
+
+[[documents]]
+path = "docs/core/模型接入.md"
+watch = [
+  "src/Core/Runtime/AgentWorkbench.Runtime.Model/**",
+]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ChatClientFactory.cs"
+symbols = ["ResolveAsync", "GetClient", "ChatEndpoint"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeChatClient.cs"
+symbols = ["GetResponseAsync", "GetStreamingResponseAsync", "IsTransient", "BackoffAsync"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeService.cs"
+symbols = ["Wrap", "GetUsage"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeOptions.cs"
+symbols = ["SectionName", "RequestTimeoutSeconds", "MaxRetries", "MaxConcurrentRequests"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelUsageMeter.cs"
+symbols = ["RecordRequest", "RecordUsage", "Snapshot"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/DiagnosticsChatClient.cs"
+symbols = ["Log"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/IModelEndpointSource.cs"
+symbols = ["GetActiveAsync", "ActiveModelProvider"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Runtime/AgentWorkbench.Runtime.Harness/AgentHarnessService.cs"
+symbols = ["BuildAgent"]
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeChatClientTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/模型运行时端口.cs"
+
+# ── 测试规模：数 [Fact]/[Theory]，防止测试被删了文档还留着
+[[documents.fact]]
+claim = "调用约束层判据 14 个方法（超时 / 重试 / 闸门 / 流式）"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeChatClientTests.cs"
+expect = 14
+
+[[documents.fact]]
+claim = "端点解析与端口边界判据 13 个方法（含未配置返回 null）"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/模型运行时端口.cs"
+expect = 13
+
+[[documents.fact]]
+claim = "用量计数判据 7 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelUsageMeterTests.cs"
+expect = 7
+
+[[documents.fact]]
+claim = "端点缓存判据 6 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ChatClientFactoryTests.cs"
+expect = 6
+
+[[documents.fact]]
+claim = "诊断层判据 8 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/DiagnosticsChatClientTests.cs"
+expect = 8
+
+[[documents.fact]]
+claim = "包装幂等与共享累计判据 4 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeServiceTests.cs"
+expect = 4

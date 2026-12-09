@@ -1,0 +1,92 @@
+# 身份与权限（14 格之「身份权限」）
+# 字段含义见 docs/文档模板/TOML模板.md。
+
+[[documents]]
+path = "docs/core/身份与权限.md"
+watch = [
+  "src/Host/AgentWorkbench.Webapi/Identity/**",
+  "src/Host/AgentWorkbench.Webapi/Action/ActionSubjectProvider.cs",
+  "src/Host/AgentWorkbench.Webapi/Action/InputIdentity.cs",
+  "src/Host/AgentWorkbench.Webapi/Shared/CurrentUser.cs",
+  "src/Host/AgentWorkbench.Webapi/Knowledge/KnowledgeEvidenceScope.cs",
+  "src/Core/Ports/ActionSubjectProvider.cs",
+]
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Action/ActionSubjectProvider.cs"
+symbols = ["CurrentSubject", "Begin", "ConversationId", "ClientMessageId"]
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Action/InputIdentity.cs"
+symbols = ["Derive", "IsPresent", "MissingCode"]
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Shared/CurrentUser.cs"
+symbols = ["Owner", "TenantIdClaim", "UserId"]
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Identity/AppUserClaimsPrincipalFactory.cs"
+symbols = ["GenerateClaimsAsync"]
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Identity/IdentitySeeder.cs"
+symbols = ["SeedDemoIdentityAsync", "DemoPassword"]
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Knowledge/KnowledgeEvidenceScope.cs"
+symbols = ["Begin", "Add", "Last"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Ports/ActionSubjectProvider.cs"
+symbols = ["CurrentSubject"]
+[[documents.evidence]]
+type = "source"
+path = "src/Core/Tools/AgentWorkbench.Tools.Builtin/ProposeActionTool.cs"
+symbols = ["ProposeAsync"]
+[[documents.evidence]]
+type = "source"
+path = "src/Domains/Dolibarr/DolibarrPolicies.cs"
+symbols = ["DolibarrPermissionPdp", "QueryAsync"]
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ArchitectureTests/HubAuthorizationTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
+
+# ── 测试规模：数 [Fact]/[Theory]，防止测试被删了文档还留着
+[[documents.fact]]
+claim = "动作主体来源与作用域判据 13 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/ActionSubjectProviderTests.cs"
+expect = 13
+
+[[documents.fact]]
+claim = "输入身份守卫判据 8 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/InputIdentityTests.cs"
+expect = 8
+
+[[documents.fact]]
+claim = "归属只信 Claim 的判据 12 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Host/Shared/CurrentUserTests.cs"
+expect = 12
+
+[[documents.fact]]
+claim = "证据作用域判据 7 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Host/Knowledge/KnowledgeEvidenceScopeTests.cs"
+expect = 7
+
+[[documents.fact]]
+claim = "Hub 授权姿态是结构事实，门禁 1 条"
+check = "test-count"
+path = "tests/AgentWorkbench.ArchitectureTests/HubAuthorizationTests.cs"
+expect = 1
+
+[[documents.fact]]
+claim = "写端点授权门禁 1 条"
+check = "test-count"
+path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
+expect = 1

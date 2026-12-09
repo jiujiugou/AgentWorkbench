@@ -1,0 +1,92 @@
+# 知识库 / RAG（14 格之「知识库 / RAG」）
+#
+# 本文原先只有 md、没有登记，`--impact` 打到 Rag 源码时会指到工具执行那篇。
+# 这里补的是账，不改正文。
+# 字段含义见 docs/文档模板/TOML模板.md。
+
+[[documents]]
+path = "docs/工具文档/RAG-检索工具设计.md"
+watch = [
+  "src/Core/Knowledge/**",
+  "src/Implementations/AgentWorkbench.Documents/**",
+  "src/Implementations/AgentWorkbench.Knowledge.Local/**",
+  "src/Host/AgentWorkbench.Webapi/Knowledge/**",
+  "src/Host/AgentWorkbench.Webapi/Api/DocumentsController.cs",
+]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Documents/Parsing/Chunker.cs"
+symbols = ["Chunker", "Chunk", "ChunkDraft"]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Knowledge.Local/Retrieval/HybridRetriever.cs"
+symbols = ["HybridRetriever", "RetrieveAsync"]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Knowledge.Local/Sufficiency/SufficiencyGate.cs"
+symbols = ["SufficiencyGate", "SufficiencyResult"]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Knowledge.Local/Embedding/OnnxEmbeddingProvider.cs"
+symbols = ["OnnxEmbeddingProvider", "EmbedAsync"]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Knowledge.Local/Citations/CitationVerifier.cs"
+symbols = ["CitationVerifier"]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Documents/DocumentParseWorker.cs"
+symbols = ["DocumentParseWorker"]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Documents/DocumentParseRecovery.cs"
+symbols = ["DocumentParseRecovery"]
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Rag/ChunkerTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Documents/DocumentParseRecoveryTests.cs"
+
+# ── 测试规模：数 [Fact]/[Theory]，防止测试被删了文档还留着
+[[documents.fact]]
+claim = "切块判据 6 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Rag/ChunkerTests.cs"
+expect = 6
+
+[[documents.fact]]
+claim = "中文二字滑窗分词判据 7 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Rag/BigramTokenizerTests.cs"
+expect = 7
+
+[[documents.fact]]
+claim = "嵌入失败分类与降级判据 9 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Rag/EmbeddingFailureTests.cs"
+expect = 9
+
+[[documents.fact]]
+claim = "ONNX 嵌入供应商判据 8 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Rag/OnnxEmbeddingProviderTests.cs"
+expect = 8
+
+[[documents.fact]]
+claim = "充分性闸（拒答）判据 9 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Tools/Rag/SufficiencyGateTests.cs"
+expect = 9
+
+[[documents.fact]]
+claim = "文档端点判据 9 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Host/Api/DocumentsControllerTests.cs"
+expect = 9
+
+[[documents.fact]]
+claim = "解析队列恢复判据 4 个方法"
+check = "test-count"
+path = "tests/AgentWorkbench.ApplicationTests/Documents/DocumentParseRecoveryTests.cs"
+expect = 4
