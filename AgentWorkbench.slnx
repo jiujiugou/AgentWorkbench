@@ -43,6 +43,7 @@
     <Project Path="src/Domains/FakeActionSet/AgentWorkbench.FakeActionSet.csproj" />
     <Project Path="src/Domains/Gitea/AgentWorkbench.Gitea.csproj" />
     <Project Path="src/Domains/Dolibarr/AgentWorkbench.Dolibarr.csproj" />
+    <Project Path="src/Domains/OdooHr/AgentWorkbench.OdooHr.csproj" />
   </Folder>
   <Folder Name="/src/Host/">
     <Project Path="src/Host/AgentWorkbench.Webapi/AgentWorkbench.Webapi.csproj" />

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!--
+    第五动作域：Odoo 18 Community 的 hr 模块（云端 2核4G，Ubuntu 26.04 + PG16）。
+    它不是「第二个适配器」，是第二个**业务体系**：部门模型、父子约束、权限来源、
+    状态机、连错误的表达方式都与第一域不同（正本 §4.7）。
+    铁律：只允许引用 Core.Ports；不得被 Core 下任何项目引用。
+    加入本工程时 src/Core 的 diff 必须为 0（AC-01）。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Ports\AgentWorkbench.Ports.csproj" />
+  </ItemGroup>
+</Project>
