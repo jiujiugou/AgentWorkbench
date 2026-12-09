@@ -75,7 +75,11 @@ public class ChainFixture : WebApplicationFactory<Program>, IDisposable
             {
                 // 每个 fixture 一个独立临时库，测试之间不串数据。
                 ["Storage:DbPath"] = dbPath,
+                // 两条都写：ChainFixture 要的是单域假件。appsettings.json 的默认值已是多域
+                // （Dolibarr + OdooHr），而 ActionSets 非空时优先于 ActionSet ——
+                // 只写 ActionSet 会让 FakeActionSet 被静默忽略，动作键全成 unknown_action。
                 ["Actions:ActionSet"] = "FakeActionSet",
+                ["Actions:ActionSets"] = "",
                 ["Mcp:Enabled"] = "false",
                 ["Identity:SeedDemo"] = "true",
                 ["Harness:ExecutionControl:TimeoutSeconds"] = "60",

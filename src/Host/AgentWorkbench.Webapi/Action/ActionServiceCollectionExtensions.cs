@@ -6,6 +6,7 @@ using AgentWorkbench.Dolibarr;
 using AgentWorkbench.Erp;
 using AgentWorkbench.Gitea;
 using AgentWorkbench.LabBooking;
+using AgentWorkbench.OdooHr;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Persistence.ActionStore;
 using AgentWorkbench.Ports;
@@ -57,6 +58,7 @@ public static class ActionServiceCollectionExtensions
     public const string FakeActionSetName = "FakeActionSet";
     public const string GiteaActionSetName = "GiteaActionSet";
     public const string DolibarrActionSetName = "DolibarrActionSet";
+    public const string OdooHrActionSetName = "OdooHrActionSet";
 
     public static IServiceCollection AddNitroActions(this IServiceCollection services, IConfiguration configuration)
     {
@@ -214,12 +216,16 @@ public static class ActionServiceCollectionExtensions
         if (string.Equals(name, DolibarrActionSetName, StringComparison.OrdinalIgnoreCase))
             return new DolibarrActionSet(ReadDolibarrOptions(configuration));
 
+        if (string.Equals(name, OdooHrActionSetName, StringComparison.OrdinalIgnoreCase))
+            return new OdooHrActionSet(ReadOdooHrOptions(configuration));
+
         if (string.Equals(name, ErpActionSetName, StringComparison.OrdinalIgnoreCase))
             return ErpActionSetWithRealTransport(configuration, services);
 
         throw new InvalidOperationException(
             $"未知动作域 '{name}'（来自 {ActionSetsConfigKey}）。" +
-            $"可选：{ErpActionSetName} / {FakeActionSetName} / {GiteaActionSetName} / {DolibarrActionSetName}。");
+            $"可选：{ErpActionSetName} / {FakeActionSetName} / {GiteaActionSetName} / " +
+            $"{DolibarrActionSetName} / {OdooHrActionSetName}。");
     }
 
     /// <summary>
@@ -240,6 +246,9 @@ public static class ActionServiceCollectionExtensions
 
         if (string.Equals(name, DolibarrActionSetName, StringComparison.OrdinalIgnoreCase))
             return new DolibarrActionSet(ReadDolibarrOptions(configuration));
+
+        if (string.Equals(name, OdooHrActionSetName, StringComparison.OrdinalIgnoreCase))
+            return new OdooHrActionSet(ReadOdooHrOptions(configuration));
 
         return ErpActionSetWithRealTransport(configuration, services);
     }
@@ -319,6 +328,36 @@ public static class ActionServiceCollectionExtensions
             TimeoutSeconds: ReadInt(configuration["Actions:Dolibarr:TimeoutSeconds"], 15),
             // 写能力默认关闭：显式配 true 才开，且开了仍要人工审批。
             AllowWrites: ReadBool(configuration["Actions:Dolibarr:AllowWrites"]));
+    }
+
+    /// <summary>
+    /// Odoo 人事域连接参数。四件（站点 / 库名 / 账号 / 密码）缺任一项即 <see cref="OdooHrOptions.Unconfigured"/>：
+    /// 动作 fail-closed 且<b>零 HTTP</b>，但 <c>Specs.ListAsync()</c> 照常返回三个能力键 ——
+    /// 「模型看得见这家系统的能力」与「这家系统现在连得上」是两件事。
+    /// <para>
+    /// JSON-RPC 的每个请求都要带库名，所以 <c>Database</c> 与站点同属身份的一部分，不设默认值。
+    /// 密码只走环境变量 <c>Actions__Odoo__Password</c> 或未跟踪的 <c>appsettings.Local.json</c>。
+    /// </para>
+    /// </summary>
+    private static OdooHrOptions ReadOdooHrOptions(IConfiguration configuration)
+    {
+        var baseUrl = configuration["Actions:Odoo:BaseUrl"];
+        var database = configuration["Actions:Odoo:Database"];
+        var login = configuration["Actions:Odoo:Login"];
+        var password = configuration["Actions:Odoo:Password"];
+        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(database)
+            || string.IsNullOrWhiteSpace(login) || string.IsNullOrWhiteSpace(password))
+            return OdooHrOptions.Unconfigured;
+
+        return new OdooHrOptions(
+            BaseUrl: baseUrl,
+            Database: database,
+            Login: login,
+            Password: password,
+            TimeoutSeconds: ReadInt(configuration["Actions:Odoo:TimeoutSeconds"], 20),
+            // 写能力默认关闭：显式配 true 才开，且开了仍要人工审批。
+            AllowWrites: ReadBool(configuration["Actions:Odoo:AllowWrites"]),
+            MaxReadRetries: ReadInt(configuration["Actions:Odoo:MaxReadRetries"], 2));
     }
 
     private static int ReadInt(string? raw, int fallback)

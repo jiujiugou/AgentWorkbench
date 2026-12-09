@@ -185,6 +185,12 @@ public sealed class S01InputIdentityTests : IClassFixture<S01InputIdentityTests.
                 {
                     // 每个 fixture 一个独立临时库，不碰开发库。
                     ["Storage:DbPath"] = dbPath,
+                    // 这一格要的是「默认 ERP」这个具体域（它发出的动作键是 erp.query），
+                    // 所以显式钉住，而不是依赖 appsettings 的默认值——默认域随产品演进会变
+                    // （2026-12-09 起默认已是 Dolibarr + OdooHr 两个业务体系），
+                    // 依赖默认值的装置会在换默认时静默变成 unknown_action。
+                    ["Actions:ActionSet"] = "ErpActionSet",
+                    ["Actions:ActionSets"] = "",
                     ["Mcp:Enabled"] = "false",
                     ["Identity:SeedDemo"] = "true",
                     ["Harness:ExecutionControl:TimeoutSeconds"] = "60",

@@ -40,5 +40,7 @@
     <ProjectReference Include="..\..\Domains\Gitea\AgentWorkbench.Gitea.csproj" />
     <!-- 第四动作域：真实 ERP（Dolibarr 24.0.3，本机 MariaDB）。采购链七能力。 -->
     <ProjectReference Include="..\..\Domains\Dolibarr\AgentWorkbench.Dolibarr.csproj" />
+    <!-- 第五动作域：人事组织体系（Odoo 18 Community，云端 site）。三能力，跨系统链路的第二段。 -->
+    <ProjectReference Include="..\..\Domains\OdooHr\AgentWorkbench.OdooHr.csproj" />
   </ItemGroup>
 </Project>

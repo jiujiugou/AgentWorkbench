@@ -202,17 +202,26 @@ app.MapFallback(async context =>
 }).AllowAnonymous();
 
 // 启动摘要：出事时第一个要确认的是「跑的是哪份配置」，而不是先翻代码。
-// 这里只打「会影响行为」的几项：库在哪、用哪个动作域、写开关是否打开、迭代上限。
+// 这里只打「会影响行为」的几项：库在哪、<b>实际装进了哪几个动作域</b>、迭代上限。
 // 不打印任何密钥与连接串原文（ApiKey 只报「有没有配」）。
+//
+// 域清单取自装配结果（IActionSetResolver），不是取自配置项：配置项只说明「想装什么」，
+// 装配结果才是「实际装了什么」。两者不一致时（配置写了域名但分支漏了、或退回单域）
+// 只有后者能看见——2026-12-09 实测过一次：默认配置已改为多域，日志仍打印旧的单域开关
+// actionSet=ErpActionSet，与实际装配的 Dolibarr + OdooHr 完全不符。
+var actionDomains = string.Join(", ", app.Services
+    .GetRequiredService<AgentWorkbench.Ports.IActionSetResolver>()
+    .Sets
+    .Select(s => $"{s.Name}({s.Specs.ListAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult().Count})"));
+
 app.Services.GetRequiredService<ILoggerFactory>()
     .CreateLogger("Startup")
     .LogInformation(
-        "启动 environment={Environment} db={DbPath} actionSet={ActionSet} giteaWrites={GiteaWrites} " +
+        "启动 environment={Environment} db={DbPath} domains={Domains} " +
         "maxIterations={MaxIterations} llmConfigured={LlmConfigured}",
         app.Environment.EnvironmentName,
         builder.Configuration["Storage:DbPath"],
-        builder.Configuration["Actions:ActionSet"],
-        builder.Configuration["Gitea:AllowWrites"] ?? "false",
+        actionDomains,
         builder.Configuration["Harness:ExecutionControl:MaxIterations"] ?? "默认",
         !string.IsNullOrWhiteSpace(builder.Configuration["Provider:ApiKey"]));
 

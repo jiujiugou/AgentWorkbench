@@ -86,18 +86,25 @@ type = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/编排约束Tests.cs"
 
 [[documents.fact]]
-claim = "默认动作域是 ERP；换域只改这一项，底座源码不动"
+claim = "单域退回项：只在 ActionSets 为空时生效，默认仍是 ERP——所以清空多域清单不会静默换成别的系统"
 check = "json"
 path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
 json_path = "Actions:ActionSet"
 expect = "ErpActionSet"
 
 [[documents.fact]]
-claim = "多域开关默认留空（即单域）；非空时逗号分隔装多个域"
+claim = "默认装两个业务体系：采购（Dolibarr）与人事组织（Odoo hr）；域名写错宿主起不来"
 check = "json"
 path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
 json_path = "Actions:ActionSets"
-expect = ""
+expect = "DolibarrActionSet,OdooHrActionSet"
+
+[[documents.fact]]
+claim = "第二业务体系的写通道同样默认关闭：能力在清单里可见，执行零外呼被拒"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Actions:Odoo:AllowWrites"
+expect = false
 
 [[documents.fact]]
 claim = "待办、领取表与终态默认落库，不是进程内存（跨重启的前提）"

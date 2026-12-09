@@ -173,8 +173,13 @@ cases = ["两个域的请求各自走各自的五道闸与执行体", "未知动
 strength = "双域假件：两个独立的测试域各有自己的桩与计数执行体，断言 A 的请求只增加 A 的计数、B 的请求只增加 B 的计数，且权限闸收到的动作键与各自域一致。单域下这些断言恒真（域被绑几次都是同一个），所以必须有第二个域才证得住"
 mutation = "把 GateAsync 的 `FromActionSet(set, _trace)` 改回 `FromActionSet(_resolver.Sets[0], _trace)`（即构造时固定第一个域）→ 两个域各走各的、挂起恢复两条同时红（2026-12-03 变异实测，5 条中红 2 条，其余 3 条守的是入口拒绝与装配期约束，不受该变异影响）"
 [[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TwoBusinessSystemsTests.cs"
+cases = ["两个业务体系的动作键合表不冲突且归属唯一", "未配凭据时两域的能力清单照常可见", "能力清单同时列出采购与人事业两家的动作键", "配置写两个域名时组合根装出两个域且顺序与声明一致", "配置里写不认识域名时宿主当场起不来并列出可选值", "不写ActionSets时退回单域配置", "未配凭据时两个域的写动作都零外呼且码可区分"]
+strength = "不用测试替身：Dolibarr 七键与 OdooHr 三键是两域自己的真 Specs，装配走的是生产用的 BuildActionSet + ActionSetRegistry。断言的是「真清单合表不冲突、归属唯一、未装域解析不到」，以及组合根的真配置路径——域名写错必须当场起不来（静默退回会被掩盖成运行时 unknown_action）。变异实测两条：删掉 BuildActionSet 的 OdooHr 分支 → 组合根那条红；把工具描述改回只读 Sets[0] → 能力清单那条红（2026-12-09）"
+[[contract.evidence]]
 kind = "gap"
-reason = "只有假件双域。两个真实外部系统同时装在同一个进程里跑通，尚未验证——现实约束是没有可用的第二套真实系统（ERPNext 试用站已过期，Gitea 单域已真连但无第二个真域配对）"
+reason = "真连双活（两套真系统同时在线、各打各的）只有人工开关用例：TwoLiveDomainsTests（Gitea + Dolibarr）与 TwoBusinessSystemsTests 的真连用例都要求 AW_*_RUN_LIVE=1，CI 里直接返回，等于没跑。结构层与配置层已由上面的替身/真清单用例守住，缺的只是「两套真系统同进程」这一次实测，且它靠人手动跑、不进绿灯"
 
 [[contract]]
 id = "ACT-CRASH-RECOVERY-001"
