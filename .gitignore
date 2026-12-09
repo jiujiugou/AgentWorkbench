@@ -61,3 +61,7 @@ tools/mcp-erpnext/.venv/
 # Stryker 变异报告（本地产物，不入库）
 artifacts/
 StrykerOutput/
+
+# dotnet CLI 在工作区里落下的临时目录（workload 日志、NuGetScratch、VBCSCompiler、
+# 以及测试用的 aw-action-* 临时库）。曾以 5MB 未跟踪目录出现在 git status 里。
+.tmp/

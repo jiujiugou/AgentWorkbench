@@ -1,3 +1,8 @@
+// ── v1 遗留壳体 · 冻结 ────────────────────────────────────────
+// 旧版「知识库聊天」的会话读写。不计进度，前端仍在用。
+// 项目的主体是 Core 的动作闸与动作域，不是这套会话 CRUD。
+// ─────────────────────────────────────────────────────────────
+
 using AgentWorkbench.Domain;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Webapi.Shared;
