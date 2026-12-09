@@ -302,17 +302,28 @@ public sealed class DolibarrAdapter : IActionExecutor
             return Unknown(requestId, DolibarrErrorCodes.Timeout,
                 "上游超时，结果未知；须查证，不得重放写动作");
 
-        var errorMessage = ErrorMessage(call.Body);
+        var (apiMessage, businessDetail) = ErrorParts(call.Body);
 
+        // 500 在 Dolibarr 里是好几种东西，按结构优先、文案兜底地分：
+        //   有 error["0"]        → 业务层拒绝，原因在里面（「登陆 xxx 已经存在。」「密码必须至少 12 字符」）
+        //   message 含 field missing → API 层字段校验（"login field missing"）
+        //   其余                  → 业务层拒绝，原话就在 message（"Error when validating Order: ..."）
+        // 2026-12-09 探测实测：走 Users::create 时 message 永远是通用的
+        // "Internal Server Error: Error creating"，真原因在 error["0"]；
+        // 只读 message 会把审计的「依据什么」写成同一句废话。
+        // 唯一允许的文案匹配是 "field missing"：那是 Dolibarr API 源码里的硬编码常量，
+        // 不走 i18n（中文站上它照样是英文），稳定性等同协议常量。业务文案则走 i18n，绝不能匹配。
         var (code, reason) = call.Status switch
         {
             401 => (DolibarrErrorCodes.NotAuthenticated, "API 密钥缺失或无效"),
             403 => (DolibarrErrorCodes.ScopeDenied, "当前密钥不具备该操作所需权限"),
             404 => (DolibarrErrorCodes.NotFound, "资源不存在"),
-            400 => (DolibarrErrorCodes.InvalidPayload, errorMessage ?? "请求字段不合法"),
+            400 => (DolibarrErrorCodes.InvalidPayload, apiMessage ?? "请求字段不合法"),
             429 => (DolibarrErrorCodes.RateLimited, "上游限流"),
-            // Dolibarr 用 500 表达业务拒绝；报文里有原因时按「对方拒绝」归类，便于审计引用原话。
-            500 when errorMessage is not null => (DolibarrErrorCodes.UpstreamRejected, errorMessage),
+            500 when businessDetail is not null => (DolibarrErrorCodes.UpstreamRejected, businessDetail),
+            500 when apiMessage?.Contains("field missing", StringComparison.OrdinalIgnoreCase) == true
+                => (DolibarrErrorCodes.InvalidPayload, apiMessage),
+            500 when apiMessage is not null => (DolibarrErrorCodes.UpstreamRejected, apiMessage),
             >= 500 => (DolibarrErrorCodes.UpstreamError, "上游服务错误"),
             0 => (DolibarrErrorCodes.UpstreamError, "传输失败"),
             _ => (DolibarrErrorCodes.UpstreamError, "未预期的上游响应"),
@@ -397,13 +408,32 @@ public sealed class DolibarrAdapter : IActionExecutor
         return null;
     }
 
-    private static string? ErrorMessage(JsonElement body)
+    /// <summary>
+    /// 从 Dolibarr 的错误报文里取两样东西，靠<b>结构</b>区分，不靠文案。
+    /// </summary>
+    /// <returns>
+    /// <c>apiMessage</c>：<c>error.message</c>，API 层校验失败时是真话（"login field missing"），
+    /// 业务层拒绝时是通用的 "Internal Server Error: Error creating"。
+    /// <c>businessDetail</c>：<c>error["0"]</c>，只有业务层拒绝才出现，是真正的原因。
+    /// </returns>
+    /// <remarks>
+    /// 数字键 <c>"0"</c> 不是笔误：Dolibarr 把 PHP 的 <c>$error</c> 数组直接 json_encode 出来，
+    /// 于是业务代码 push 进去的消息落在下标 0 上。这条是 2026-12-09 实测撞出来的，
+    /// 官方文档没写，只看 error.message 的人会以为所有业务拒绝都是同一句话。
+    /// </remarks>
+    private static (string? ApiMessage, string? BusinessDetail) ErrorParts(JsonElement body)
     {
-        if (body.ValueKind != JsonValueKind.Object) return null;
-        if (!body.TryGetProperty("error", out var err) || err.ValueKind != JsonValueKind.Object) return null;
-        var msg = Str(err, "message");
+        if (body.ValueKind != JsonValueKind.Object) return (null, null);
+        if (!body.TryGetProperty("error", out var err) || err.ValueKind != JsonValueKind.Object)
+            return (null, null);
+
         // 报错文本可能很长（含堆栈），审计只留前 200 字。
-        return string.IsNullOrWhiteSpace(msg) ? null : (msg.Length > 200 ? msg[..200] : msg);
+        var api = Clip(Str(err, "message"));
+        var detail = Clip(Str(err, "0"));
+        return (api, detail);
+
+        static string? Clip(string? s)
+            => string.IsNullOrWhiteSpace(s) ? null : (s.Length > 200 ? s[..200] : s);
     }
 
     private static JsonElement ParseBody(DolibarrResponse response)

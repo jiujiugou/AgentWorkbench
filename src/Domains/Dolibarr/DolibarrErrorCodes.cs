@@ -18,10 +18,20 @@ public static class DolibarrErrorCodes
     /// <summary>404：资源不存在。</summary>
     public const string NotFound = "not_found";
 
-    /// <summary>400：必填字段缺失（实测 <c>socid field missing</c>）。</summary>
+    /// <summary>
+    /// 参数不合形状。实测有两条来源，都在 500 上：
+    /// API 层校验（<c>error.message = "login field missing"</c>，无 <c>error["0"]</c>）
+    /// 与业务层拒绝（原因在 <c>error["0"]</c>，归 <see cref="UpstreamRejected"/>）。
+    /// 文档写的 400 在 24.0.3 上没见到。
+    /// </summary>
     public const string InvalidPayload = "invalid_payload";
 
-    /// <summary>上游业务拒绝：Dolibarr 用 500 表达「业务规则不过」，报文里有具体原因。</summary>
+    /// <summary>
+    /// 上游业务拒绝：Dolibarr 用 500 表达「业务规则不过」，真正原因在 <c>error["0"]</c>，
+    /// 而 <c>error.message</c> 永远是同一句 "Internal Server Error: Error creating"。
+    /// 适配器把 <c>error["0"]</c> 的原话写进审计的 reason，不翻译、不归类成更细的码——
+    /// 那段文案走 i18n，按文本匹配分类会在换语言时静默失效。
+    /// </summary>
     public const string UpstreamRejected = "upstream_rejected";
 
     public const string UpstreamError = "upstream_error";

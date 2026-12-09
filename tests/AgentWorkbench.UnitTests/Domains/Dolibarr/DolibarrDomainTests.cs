@@ -343,6 +343,50 @@ public sealed class DolibarrDomainTests
     }
 
     [Fact]
+    public async Task 业务拒绝的真原因在_error_0_里而不是那句通用_message()
+    {
+        // 2026-12-09 对 Dolibarr 24.0.3 实测：走 Users::create 这类业务层时，
+        // error.message 永远是一句通用的 "Internal Server Error: Error creating"，
+        // 真正原因被塞在数字键 error["0"] 里（PHP 数组直接 json_encode 的结果）。
+        // 负控：把 ErrorParts 的 detail 改成只读 message → 本条红，
+        // 审计的 reason 会退化成那句通用废话，人看不出到底为什么被拒。
+        var stub = new StubTransport();
+        stub.OnPost("/supplierorders/5/validate", 500, """
+            {"error":{"code":500,
+                      "message":"Internal Server Error: Error creating",
+                      "0":"ErrorOneLineContainsADisactivatedProduct"}}
+            """);
+        var set = new DolibarrActionSet(Options(writes: true), stub);
+
+        var result = await set.Executor.ExecuteAsync(
+            DolibarrActionSpecs.OrderValidate,
+            Req("r15b", DolibarrActionSpecs.OrderValidateKey, """{"order_id":5}"""), default);
+
+        Assert.Equal(DolibarrErrorCodes.UpstreamRejected, result.Code);
+        var reason = result.Data.GetProperty("reason").GetString()!;
+        Assert.Contains("ErrorOneLineContainsADisactivatedProduct", reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("Error creating", reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task 字段缺失归参数不合法_而不是业务拒绝()
+    {
+        // API 层的校验失败也是 500，但它是「你少传了字段」，不是「对方业务不允许」。
+        // 归错会让人去翻制度，而真正的原因是调用方漏了参数。
+        // 负控：删掉 "field missing" 那条分支 → 本条红，落到 UpstreamRejected。
+        var stub = new StubTransport();
+        stub.OnPost("/supplierorders", 500,
+            """{"error":{"code":500,"message":"Internal Server Error: socid field missing"}}""");
+        var set = new DolibarrActionSet(Options(writes: true), stub);
+
+        var result = await set.Executor.ExecuteAsync(
+            DolibarrActionSpecs.OrderCreate,
+            Req("r15c", DolibarrActionSpecs.OrderCreateKey, """{"socid":3,"lines":[]}"""), default);
+
+        Assert.Equal(DolibarrErrorCodes.InvalidPayload, result.Code);
+    }
+
+    [Fact]
     public async Task 超时判未知而不是失败_否则永远不会去查证()
     {
         var stub = new StubTransport();
