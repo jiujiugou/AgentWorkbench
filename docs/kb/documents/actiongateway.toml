@@ -78,6 +78,14 @@ path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionLevelQueryTest
 # 变异测试查出的零覆盖读口与执行期分叉补测（不属于 S 系列）
 [[documents.evidence]]
 type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/BeforeImageTests.cs"
+
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RecallModeAssemblyTests.cs"
+
+[[documents.evidence]]
+type = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TraceReadPathTests.cs"
 
 [[documents.evidence]]

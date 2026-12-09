@@ -140,6 +140,35 @@ strength = "纯函数级：规范化三个方向都钉住——对象键序无�
 mutation = "把 Canonicalize 的 OrderBy 去掉 → 键序那条红；字符串那支改成 GetRawText() → 转义那条红；数组也排序 → 数组顺序那条红（2026-11-30 变异实测，改 OrderBy 一处红 1 条）"
 
 [[contract]]
+id = "ACT-BEFOREIMAGE-001"
+section = "2.5"
+document = "docs/core/动作闸.md"
+statement = "写动作执行前，底座按动作声明的只读读口读一次对方现状并与结局同批落库；读不到就不写（fail-closed）；新建类动作显式声明「之前不存在」，不去读不存在的对象；声明可收回却没声明前像、或读口不存在/非只读的写动作，装配期失败"
+impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
+impl_symbols = ["ExecuteAsync", "ReadBeforeImageAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/BeforeImageTests.cs"
+cases = ["P05_1_写之前先读前像_读在写之前且随结果落库", "P05_2_前像读不到时写不发", "P05_3_新建类动作不读前像_但明确落不存在"]
+strength = "协议级替身 + 真 ActionRunService：调用序列首位是读、写之后才有 POST；读失败时 POST 为零；新建类动作不走读、落 exists=false"
+mutation = "关掉 ExecuteAsync 的前像读取段 → P05_1/P05_3 红；把读失败分支改成照写 → P05_2 红（2026-12-10 两条均实测）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
+cases = ["P05_1b_前像随结果落库_重启后仍读得回"]
+strength = "SQLite 真落库 + 新实例读回：前像与结局同一行，列漏了这条就红"
+mutation = "把 SaveResultAsync 的 before_image 列去掉 → 读回 null，本条红（2026-12-10 实测）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RecallModeAssemblyTests.cs"
+cases = ["P05_4_声明可收回却没有前像时装配失败", "P05_5_前像读口不存在或有副作用时装配失败"]
+strength = "装配期真抛错并点名动作键与域名：没有调用外部系统，验的是启动即拦住"
+mutation = "删掉 ValidateBeforeImage 里「可收回必须有前像」的检查 → P05_4 红（2026-12-10 实测）；把读口检查换成「键名非空即放行」→ P05_5 红"
+[[contract.evidence]]
+kind = "gap"
+reason = "射程只到「声明了可收回」的写动作：RecallMode 默认 unspecified，留空即可绕过这条门禁。这是刻意取舍（不为假件与实验域造前像），不是已解决；绕过之后的风险是「声称能收回却答不出收回到什么状态」，只能在托管出口被人看见"
+
+[[contract]]
 id = "ACT-RECOVERY-001"
 section = "2.5"
 document = "docs/core/动作闸.md"

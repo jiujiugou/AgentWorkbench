@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentWorkbench.ActionGateway;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Persistence.ActionStore;
@@ -324,6 +325,40 @@ public sealed class SqliteActionStoreTests
             Assert.True(reader.Read());
             Assert.Equal("audit-2", reader.GetString(0));
             Assert.Equal(1L, reader.GetInt64(1));
+        }
+        finally { cleanup(); }
+    }
+
+    /// <summary>
+    /// P05-1b：前像与结局同一行落库，重启后读得回。
+    ///
+    /// <para>
+    /// 为什么单独立一条：<see cref="BeforeImageTests"/> 走内存库，验的是「有没有读」；
+    /// 这里验的是「有没有存下来」——SQL 列漏了、UPSERT 没带这一列，前者全绿而这条红。
+    /// 负控：把 <c>SaveResultAsync</c> 的 before_image 列去掉 → 读回 null，本条红。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task P05_1b_前像随结果落库_重启后仍读得回()
+    {
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            var before = JsonSerializer.SerializeToElement(new { status = "0", total_ttc = 100 });
+            var result = new ActionResult(
+                "before-1", ActionStatuses.Succeeded, ActionSuccessCodes.Completed, "PO-1", null,
+                ActionResults.Empty, before);
+
+            await new SqliteActionRunStore(connections).SaveResultAsync(result, CancellationToken.None);
+
+            // 新实例指向同一个文件：这就是「进程重启」。
+            var loaded = await new SqliteActionRunStore(connections)
+                .LoadResultAsync("before-1", CancellationToken.None);
+
+            Assert.NotNull(loaded);
+            Assert.NotNull(loaded!.BeforeImage);
+            Assert.Equal("0", loaded.BeforeImage!.Value.GetProperty("status").GetString());
+            Assert.Equal(100, loaded.BeforeImage!.Value.GetProperty("total_ttc").GetInt32());
         }
         finally { cleanup(); }
     }

@@ -37,6 +37,9 @@ public static class OdooHrActionSpecs
         RiskLevel = RiskLevels.Medium,
         RequiresApproval = true,
         RecallMode = RecallModes.ManualOnly,
+        // 建部门的前像是「不存在」：声明可收回（人工）就必须能回答「收回什么」，
+        // 而新建类动作的答案是「对方原本没有它」。
+        BeforeImageAbsent = true,
         Version = "1",
         InputSchemaJson = """
             {"type":"object",
@@ -59,6 +62,8 @@ public static class OdooHrActionSpecs
         RiskLevel = RiskLevels.High,
         RequiresApproval = true,
         RecallMode = RecallModes.ManualOnly,
+        // 归档前读现状：active / parent_id 这些就是「收回时要不要恢复、恢复到哪」的依据。
+        BeforeImageQueryKey = DepartmentQueryKey,
         Version = "1",
         InputSchemaJson = """
             {"type":"object",

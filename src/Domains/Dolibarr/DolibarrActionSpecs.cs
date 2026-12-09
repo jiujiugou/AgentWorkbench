@@ -77,6 +77,9 @@ public static class DolibarrActionSpecs
             {"type":"object","required":["supplier_id","lines"],"properties":{"supplier_id":{"type":"integer","minimum":1},"ref_supplier":{"type":"string","minLength":1,"maxLength":60},"lines":{"type":"array","minItems":1,"maxItems":50,"items":{"type":"object","required":["product_id","qty","unit_price"],"properties":{"product_id":{"type":"integer","minimum":1},"qty":{"type":"number","exclusiveMinimum":0},"unit_price":{"type":"number","minimum":0},"vat_rate":{"type":"number","minimum":0},"label":{"type":"string","maxLength":200}},"additionalProperties":false}}},"additionalProperties":false}
             """,
         QueryKey = OrderQueryKey,
+        // 前像：对方系统里还没有这张单，「之前」是一个已知事实——不去问一个不存在的对象
+        // （读它会得到 404，而 404 与「读口坏了」在底座眼里无法区分）。
+        BeforeImageAbsent = true,
     };
 
     public static readonly ActionSpec OrderValidate = new(OrderValidateKey, OrderValidateSchemaId, true, ActionPrimitives.Submit)
@@ -90,6 +93,9 @@ public static class DolibarrActionSpecs
             {"type":"object","required":["order_id"],"properties":{"order_id":{"type":"integer","minimum":1},"warehouse_id":{"type":"integer","minimum":0}},"additionalProperties":false}
             """,
         QueryKey = OrderQueryKey,
+        // 校验会把草稿改成已校验、且不可回退：写之前必须留下对方当时的样子，
+        // 否则审计只能答「改之后是什么」，「这次写造成了多大变化」答不出来。
+        BeforeImageQueryKey = OrderQueryKey,
     };
 
     public static readonly ActionSpec OrderQuery = new(OrderQueryKey, OrderQuerySchemaId, false, ActionPrimitives.Query)
@@ -132,6 +138,7 @@ public static class DolibarrActionSpecs
             {"type":"object","required":["order_id","order_line_id","qty","warehouse_id"],"properties":{"order_id":{"type":"integer","minimum":1},"order_line_id":{"type":"integer","minimum":1},"qty":{"type":"number","exclusiveMinimum":0},"warehouse_id":{"type":"integer","minimum":1},"supplier_id":{"type":"integer","minimum":1}},"additionalProperties":false}
             """,
         QueryKey = ReceptionQueryKey,
+        BeforeImageAbsent = true,
     };
 
     public static readonly ActionSpec ReceptionValidate = new(ReceptionValidateKey, ReceptionValidateSchemaId, true, ActionPrimitives.Submit)
@@ -145,6 +152,7 @@ public static class DolibarrActionSpecs
             {"type":"object","required":["reception_id"],"properties":{"reception_id":{"type":"integer","minimum":1}},"additionalProperties":false}
             """,
         QueryKey = ReceptionQueryKey,
+        BeforeImageQueryKey = ReceptionQueryKey,
     };
 
     public static IReadOnlyList<ActionSpec> All =>

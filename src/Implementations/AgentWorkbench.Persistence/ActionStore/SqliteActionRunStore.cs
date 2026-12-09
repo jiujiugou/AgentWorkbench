@@ -26,7 +26,8 @@ public sealed class SqliteActionRunStore : IActionRunStore, IEscrowStore
 
     private const string LoadResultSql =
         "SELECT request_id AS RequestId, status AS Status, code AS Code, " +
-        "external_id AS ExternalId, error_code AS ErrorCode, data_json AS DataJson " +
+        "external_id AS ExternalId, error_code AS ErrorCode, data_json AS DataJson, " +
+        "before_image AS BeforeImage " +
         "FROM action_results WHERE request_id = @requestId";
 
     private readonly IDbConnectionFactory _connections;
@@ -172,12 +173,12 @@ public sealed class SqliteActionRunStore : IActionRunStore, IEscrowStore
         // 一条已收场的托管只要被重存一次就会重新变成待处置。UPSERT 只覆盖列出的列。
         await connection.ExecuteAsync(new CommandDefinition(
             "INSERT INTO action_results" +
-            "(request_id, status, code, external_id, error_code, data_json, audit_complete) " +
-            "VALUES(@requestId, @status, @code, @externalId, @errorCode, @dataJson, @auditComplete) " +
+            "(request_id, status, code, external_id, error_code, data_json, audit_complete, before_image) " +
+            "VALUES(@requestId, @status, @code, @externalId, @errorCode, @dataJson, @auditComplete, @beforeImage) " +
             "ON CONFLICT(request_id) DO UPDATE SET " +
             "status = excluded.status, code = excluded.code, external_id = excluded.external_id, " +
             "error_code = excluded.error_code, data_json = excluded.data_json, " +
-            "audit_complete = excluded.audit_complete",
+            "audit_complete = excluded.audit_complete, before_image = excluded.before_image",
             new
             {
                 requestId = result.RequestId,
@@ -188,6 +189,8 @@ public sealed class SqliteActionRunStore : IActionRunStore, IEscrowStore
                 dataJson,
                 // 0/1 而不是 bool：这一列要被 SQL 直接数，且旧库补列时用的是同一个默认值。
                 auditComplete = auditComplete ? 1 : 0,
+                // 前像原文照存，不解析：底座不理解对方字段，理解了就换不了域。
+                beforeImage = result.BeforeImage?.GetRawText(),
             },
             cancellationToken: ct));
     }
@@ -229,7 +232,10 @@ public sealed class SqliteActionRunStore : IActionRunStore, IEscrowStore
             row.Code,
             row.ExternalId,
             row.ErrorCode,
-            document.RootElement.Clone());
+            document.RootElement.Clone(),
+            string.IsNullOrWhiteSpace(row.BeforeImage)
+                ? null
+                : JsonDocument.Parse(row.BeforeImage).RootElement.Clone());
     }
 
     private static string Stamp(DateTimeOffset value) => value.ToString("o", CultureInfo.InvariantCulture);
@@ -253,6 +259,7 @@ public sealed class SqliteActionRunStore : IActionRunStore, IEscrowStore
         public string Code { get; set; } = string.Empty;
         public string? ExternalId { get; set; }
         public string? ErrorCode { get; set; }
+        public string? BeforeImage { get; set; }
         public string DataJson { get; set; } = "{}";
     }
 }

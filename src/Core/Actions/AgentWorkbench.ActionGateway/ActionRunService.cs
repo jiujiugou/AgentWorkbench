@@ -1,6 +1,7 @@
 namespace AgentWorkbench.ActionGateway;
 
 using System.Linq;
+using System.Text.Json;
 using AgentWorkbench.Ports;
 using Microsoft.Extensions.Logging;
 
@@ -266,6 +267,43 @@ public sealed class ActionRunService : IActionRunAdmin
         return set.QuerySpec;
     }
 
+    /// <summary>
+    /// 读前像：按动作自己声明的读口，在写之前把对方当前状态取回来。
+    ///
+    /// <para>
+    /// 三条边界，写在代码里而不是靠调用方自觉：
+    /// </para>
+    /// <list type="number">
+    /// <item><b>声明的读口必须在本域、且是只读的 Query。</b>找不到 / 有副作用 → 拒绝，
+    /// 不回落域级默认——拿另一个动作去读前像，读到的是另一张单的旧样子。</item>
+    /// <item><b>读不到就不写。</b>超时、报错、无权限、参数不合法一律拒绝（fail-closed），
+    /// 与「制度闸判不了就拒」同一条原则。这里不做托管：托管是「不知道成没成」的出口，
+    /// 而这一次连写都没开始，没什么可托的。</item>
+    /// <item><b>新建类动作不读。</b>对方系统里还没有这个对象，「之前」是一个已知事实（不存在），
+    /// 由域声明 <see cref="ActionSpec.BeforeImageAbsent"/>，底座只落标记、不去问一个不存在的对象。</item>
+    /// </list>
+    /// </summary>
+    private static async ValueTask<(JsonElement? Image, ActionResult? Rejection)> ReadBeforeImageAsync(
+        IActionSet set,
+        ActionSpec spec,
+        ActionRequest request,
+        CancellationToken ct)
+    {
+        if (spec.BeforeImageAbsent)
+            return (JsonSerializer.SerializeToElement(new { exists = false }), null);
+
+        var declared = await set.Specs.FindAsync(spec.BeforeImageQueryKey!, ct);
+        if (declared is null || declared.SideEffecting ||
+            !string.Equals(declared.Primitive, ActionPrimitives.Query, StringComparison.Ordinal))
+            return (null, ActionResults.Reject(request.RequestId, ActionRejectionCodes.BeforeImageUnavailable));
+
+        // 参数原样透传写请求：读什么字段由域自己的读口决定，底座不挑键。
+        var read = await set.Executor.ExecuteAsync(declared, request, ct);
+        return string.Equals(read.Status, ActionStatuses.Succeeded, StringComparison.Ordinal)
+            ? (read.Data, null)
+            : (null, ActionResults.Reject(request.RequestId, ActionRejectionCodes.BeforeImageUnavailable));
+    }
+
     /// <summary>人工拒绝：零外部调用直接进终态。</summary>
     public async ValueTask<ActionResult?> RejectAsync(string requestId, string reason, CancellationToken ct)
     {
@@ -365,6 +403,29 @@ public sealed class ActionRunService : IActionRunAdmin
         string? approver,
         CancellationToken ct)
     {
+        // 前像：写之前对方是什么（正本 §4.3）。位置在领取之前，不是随手挑的——
+        //
+        // 「领取并留痕 → 执行 → 写结果 → 清记录」是这一段的铁律，中间不插外部调用。
+        // 若把读前像放在领取之后，读失败就多出一种状态：「已领取、没执行、没结果」，
+        // 而扫尾与幂等都要为它写分支；放在领取之前，读失败就是一次干净的拒绝：
+        // 不领取、不留待办、零外部写。
+        //
+        // 读失败一律不写（fail-closed），理由同制度闸判不了就拒：读不到前像就写，
+        // 做完之后永远答不出「改之前是什么」，而这份证据事后补不回来。
+        // 代价要说清：对方读口抖动一次，这次写就失败一次。
+        JsonElement? beforeImage = null;
+        if (spec.SideEffecting && (spec.BeforeImageAbsent || spec.BeforeImageQueryKey is { Length: > 0 }))
+        {
+            var (image, rejection) = await ReadBeforeImageAsync(set, spec, request, ct);
+            if (rejection is not null)
+            {
+                await WriteAsync(request, AuditStages.BeforeImage, "deny", rejection.Code, approver, null, ct);
+                return rejection;
+            }
+
+            beforeImage = image;
+        }
+
         // 幂等领取 + 执行前留痕，必须是同一个事务（见 IActionRunStore.TryBeginExecutionAsync 注释）：
         // 两件事分开写，中间断掉就留下「已领取、无现场」——去重表挡住重发，却没人能查清这一单成没成。
         // 取消令牌在事务中途触发时整体回滚，领取一并撤销，稍后重试仍可正常领取。
@@ -427,6 +488,10 @@ public sealed class ActionRunService : IActionRunAdmin
                 };
             }
         }
+
+        // 前像与结局一起落：同一行的两端才叫证据。查证分支换了 Data（用对方回读的结果），
+        // 但「改之前」仍取执行前读到的那一份，不被覆盖。
+        result = result with { BeforeImage = beforeImage };
 
         // 执行段是唯一「副作用已经发生、无法回滚」的地方，所以这里不能像前面那样拒绝。
         // 写失败时结果照落，但带上 audit_complete=0：这条结果自己声明「证据缺一段」，

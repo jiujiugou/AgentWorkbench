@@ -82,6 +82,27 @@ public sealed record ActionSpec(
     /// 与 <see cref="QueryKey"/> 配套：只声明键名却不给参数映射，查证仍会问错字段。
     /// </summary>
     public Func<ActionRequest, JsonElement>? QueryArguments { get; init; }
+
+    /// <summary>
+    /// 前像声明：这个写动作该用哪个动作键，在<b>写之前</b>读出对方当前状态（正本 §4.3）。
+    /// <c>null</c> = 未声明，底座不读前像——只有声明了可收回（<see cref="RecallModes.Automatic"/> /
+    /// <see cref="RecallModes.ManualOnly"/>）的动作才被装配期要求声明。
+    /// <para>
+    /// 参数原样透传写请求（同查证路径）：读什么由域自己的读口决定，底座不挑字段、不猜键。
+    /// 与 <see cref="QueryKey"/> 的分工：这个问「改之前是什么」，那个问「改完之后成没成」。
+    /// </para>
+    /// </summary>
+    public string? BeforeImageQueryKey { get; init; }
+
+    /// <summary>
+    /// 前像的另一种形态：这个动作是<b>新建</b>，写之前对方系统里没有它。
+    /// <para>
+    /// 为什么必须显式声明、不能靠「读一个不存在的对象」推出来：读不存在的对象会拿到 404，
+    /// 而 404 在底座看来与「读口坏了」无法区分——要么把建单永远判成拒绝，要么把真故障当成正常。
+    /// 「之前不存在」是一个<b>已知</b>的事实，只能由域说出来。
+    /// </para>
+    /// </summary>
+    public bool BeforeImageAbsent { get; init; }
 }
 
 /// <summary>
@@ -172,7 +193,12 @@ public sealed record ActionResult(
     string Code,
     string? ExternalId,
     string? ErrorCode,
-    JsonElement Data);
+    JsonElement Data,
+    /// <summary>
+    /// 写之前对方是什么（前像）。原文照存、底座不解析字段——它和 <see cref="Data"/> 是同一条
+    /// 证据的两端，拆成两条动作就还得靠人拿请求号去拼。非写动作或未声明前像时为 <c>null</c>。
+    /// </summary>
+    JsonElement? BeforeImage = null);
 
 /// <summary>
 /// 终态字符串。与 <c>AgentWorkbench.Shared.Execution.AgentRunStatus/Code</c> 同源，

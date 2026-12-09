@@ -27,9 +27,12 @@ public sealed class RecallModeAssemblyTests
     private static ActionSpec Spec(
         string key = "demo.submit",
         bool sideEffecting = true,
-        string? recallMode = null)
+        string? recallMode = null,
+        string primitive = ActionPrimitives.Submit,
+        string? beforeImageQueryKey = null,
+        bool beforeImageAbsent = false)
     {
-        var spec = new ActionSpec(key, "demo.schema", sideEffecting, ActionPrimitives.Submit)
+        return new ActionSpec(key, "demo.schema", sideEffecting, primitive)
         {
             DisplayName = "演示动作",
             Description = "仅用于装配期校验的规格。",
@@ -37,8 +40,10 @@ public sealed class RecallModeAssemblyTests
             RequiresApproval = false,
             Version = "1",
             InputSchemaJson = "{}",
+            RecallMode = recallMode ?? RecallModes.Unspecified,
+            BeforeImageQueryKey = beforeImageQueryKey,
+            BeforeImageAbsent = beforeImageAbsent,
         };
-        return recallMode is null ? spec : spec with { RecallMode = recallMode };
     }
 
     [Fact]
@@ -81,14 +86,61 @@ public sealed class RecallModeAssemblyTests
     [Fact]
     public void 三种合法声明都能装配_不被门禁误杀()
     {
+        // 声明「可收回」的两个动作必须同时声明前像（P05 的门禁），
+        // 所以这里给它们各配一份：一个读现状、一个声明「之前不存在」。
         var domain = new FixedSet(
             "DemoSet",
-            Spec("demo.a", recallMode: RecallModes.Automatic),
-            Spec("demo.b", recallMode: RecallModes.ManualOnly),
+            Spec("demo.query", sideEffecting: false, primitive: ActionPrimitives.Query),
+            Spec("demo.a", recallMode: RecallModes.Automatic, beforeImageQueryKey: "demo.query"),
+            Spec("demo.b", recallMode: RecallModes.ManualOnly, beforeImageAbsent: true),
             Spec("demo.c", recallMode: RecallModes.Unavailable));
 
         var registry = new ActionSetRegistry([domain]);
-        Assert.Equal(3, registry.Sets[0].Specs.ListAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult().Count);
+        Assert.Equal(4, registry.Sets[0].Specs.ListAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult().Count);
+    }
+
+    /// <summary>
+    /// P05-3：声明可收回、却答不出「改之前是什么」的写动作，装配期就判死。
+    ///
+    /// <para>
+    /// 负控：把 <c>ValidateBeforeImage</c> 里那条 <c>recallable &amp;&amp; 无声明</c> 的检查删掉 → 本条红。
+    /// 另一条负控：把 <c>BeforeImageAbsent</c> 的默认值改成 <c>true</c> → 本条红
+    /// （「没声明」会悄悄变成「之前不存在」，比不拦更糟）。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void P05_4_声明可收回却没有前像时装配失败()
+    {
+        var domain = new FixedSet("DemoSet", Spec("demo.submit", recallMode: RecallModes.ManualOnly));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => new ActionSetRegistry([domain]));
+
+        Assert.Contains("demo.submit", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("DemoSet", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("BeforeImageAbsent", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// P05-5：前像读口必须在本域、且是只读动作。
+    ///
+    /// <para>
+    /// 负控：把 <c>ValidateBeforeImage</c> 里对读口的检查换成「只要键名非空就放行」→ 两条都红。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void P05_5_前像读口不存在或有副作用时装配失败()
+    {
+        var missing = new FixedSet("DemoSet",
+            Spec("demo.submit", recallMode: RecallModes.ManualOnly, beforeImageQueryKey: "demo.nope"));
+        var exMissing = Assert.Throws<InvalidOperationException>(() => new ActionSetRegistry([missing]));
+        Assert.Contains("demo.nope", exMissing.Message, StringComparison.Ordinal);
+
+        // 读口存在但有副作用：拿一次会改对方状态的调用去「读前像」，读到的是自己造成的状态。
+        var dirty = new FixedSet("DemoSet",
+            Spec("demo.write", recallMode: RecallModes.ManualOnly, beforeImageQueryKey: "demo.other"),
+            Spec("demo.other"));
+        var exDirty = Assert.Throws<InvalidOperationException>(() => new ActionSetRegistry([dirty]));
+        Assert.Contains("只读", exDirty.Message, StringComparison.Ordinal);
     }
 
     /// <summary>只提供一份规格清单的域替身：装配期校验只读 Name 与 Specs，别的一概不碰。</summary>

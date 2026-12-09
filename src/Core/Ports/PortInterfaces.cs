@@ -32,6 +32,13 @@ public static class AuditStages
     public const string Execute = "execute";
 
     /// <summary>
+    /// 前像。<b>不是第六类证据</b>：它写在「执行结果」这一类里，补的是
+    /// <see cref="Execute"/> 之前的那一段（写之前对方是什么），与执行后的结局同属一条动作的证据。
+    /// 只在前像没读到时单独落一行拒绝——那时还没有执行结果可挂。
+    /// </summary>
+    public const string BeforeImage = "before_image";
+
+    /// <summary>
     /// 托管收场。<b>不是第六类证据</b>：它写在「执行结果」这一类里，回答的是
     /// 「这一条托管最后由谁、依据什么结束」——补的是 <see cref="AuditStages.Execute"/> 之后的那一段，
     /// 而不是新增一种证据种类。

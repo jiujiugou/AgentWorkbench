@@ -30,7 +30,8 @@ public static class ActionStoreSchema
             error_code      TEXT NULL,
             data_json       TEXT NOT NULL,
             audit_complete  INTEGER NOT NULL DEFAULT 1,
-            escrow_outcome  TEXT NULL
+            escrow_outcome  TEXT NULL,
+            before_image    TEXT NULL
         )
         """,
         // request_id 上的主键就是并发唯一约束：INSERT OR IGNORE 只有一次能生效。
@@ -105,6 +106,11 @@ public static class ActionStoreSchema
         // 托管收场标记。空 = 仍待处置（若 status 是 escrowed）；有值 = 已由人结束。
         // 注意它只在 status='escrowed' 时有意义：别的终态永远为 NULL，不参与任何判定。
         EnsureColumn(connection, "action_results", "escrow_outcome");
+
+        // 前像：写之前对方是什么。原文 JSON，底座不解析字段。
+        // 与 data_json 同一条证据的两端，所以放同一行，不放 trace——
+        // 分开存就得靠人拿 request_id 去拼，而事后能拼的成本远高于存一列。
+        EnsureColumn(connection, "action_results", "before_image");
 
         // 链级审计的步骤参数原文（P03/P01）：老库缺列时补，默认 {} 让历史行可读。
         EnsureColumn(connection, "action_flow_steps", "arguments_json", "TEXT NOT NULL DEFAULT '{}'");

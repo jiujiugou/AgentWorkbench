@@ -40,6 +40,13 @@ public static class ActionRejectionCodes
     public const string VerificationUnavailable = "verification_unavailable";
 
     /// <summary>
+    /// 前像没读到：写动作声明了要先读「对方现在是什么」，这次读失败 / 超时 / 被拒。
+    /// <b>写不发</b>——读不到前像就写，等于做完之后永远答不出「改之前是什么」，
+    /// 而这份证据补不回来。失败方向是「不做」，不是「做了但没记」。
+    /// </summary>
+    public const string BeforeImageUnavailable = "before_image_unavailable";
+
+    /// <summary>
     /// 托管结束动作本身不合法（取值不认识）。
     /// 与 <see cref="EscrowNoInverseAction"/> 分开：前者是「这个动词不存在」，后者是「这个动作撤不回来」。
     /// </summary>

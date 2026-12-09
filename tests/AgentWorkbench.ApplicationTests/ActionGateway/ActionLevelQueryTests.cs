@@ -72,8 +72,10 @@ public sealed class ActionLevelQueryTests
         Assert.Equal(ActionSuccessCodes.VerifiedByQuery, result.Code);
         var posts = stub.Calls.Where(c => c.Method == "POST" && c.Path == "/supplierorders/1/validate").ToList();
         Assert.Single(posts);  // 写动作零重放
+        // 两次 GET：一次是执行前读前像（§4.3，写之前对方是什么），一次是超时后查证。
+        // 两次都走同一个动作声明的读口——这正说明「按动作回查」不新增第二个读口。
         var gets = stub.Calls.Where(c => c.Method == "GET" && c.Path == "/supplierorders/1").ToList();
-        Assert.Single(gets);   // 查证只读一次，用的是动作声明的 QueryKey
+        Assert.Equal(2, gets.Count);
     }
 
     private static DolibarrOptions Options()
@@ -85,26 +87,4 @@ public sealed class ActionLevelQueryTests
         return new ActionRequest(id, "wang", actionKey, doc.RootElement.Clone(), id);
     }
 
-    /// <summary>
-    /// 按方法+路径回放；status=0 视为传输超时（带 TransportError，触发 Unknown→查证分支）；
-    /// 没打桩的路径返回 404，忘打桩表现为拒绝而不是静默通过。
-    /// </summary>
-    private sealed class StubDolibarrTransport : IDolibarrTransport
-    {
-        private readonly Dictionary<string, (int Status, string Body)> _routes = new(StringComparer.Ordinal);
-
-        public List<(string Method, string Path, string? Body)> Calls { get; } = [];
-
-        public void OnGet(string path, int status, string body) => _routes["GET " + path] = (status, body);
-        public void OnPost(string path, int status, string body) => _routes["POST " + path] = (status, body);
-
-        public ValueTask<DolibarrResponse> SendAsync(string method, string path, string? jsonBody, CancellationToken ct)
-        {
-            Calls.Add((method, path, jsonBody));
-            (int Status, string Body) routed = _routes.TryGetValue(method + " " + path, out var r)
-                ? r : (404, """{"error":{"code":404,"message":"not found"}}""");
-            var error = routed.Status == 0 ? "timeout" : null;
-            return ValueTask.FromResult(new DolibarrResponse(routed.Status, routed.Body, error));
-        }
-    }
 }
