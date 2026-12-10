@@ -1,11 +1,11 @@
 using System.Globalization;
 using AgentWorkbench.Ports;
-using Dapper;
+using Microsoft.EntityFrameworkCore;
 
 namespace AgentWorkbench.Persistence.ActionStore;
 
 /// <summary>
-/// <see cref="ITraceSink"/> / <see cref="IAuditQuery"/> / <see cref="IActionHistoryQuery"/> 的 SQLite 实现：
+/// <see cref="ITraceSink"/> / <see cref="IAuditQuery"/> / <see cref="IActionHistoryQuery"/> 的 EF Core 实现：
 /// 重启后审计轨迹仍在。
 ///
 /// 写不进去必须返回 false（fail-closed）：审计校验依赖这个结论拒绝动作，
@@ -14,26 +14,7 @@ namespace AgentWorkbench.Persistence.ActionStore;
 /// </summary>
 public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQuery
 {
-    private const string SelectSql =
-        "SELECT stage AS Stage, outcome AS Outcome, intent AS Intent, arguments AS Arguments, " +
-        "approver AS Approver, result AS Result, external_id AS ExternalId, at AS At " +
-        "FROM action_trace WHERE request_id = @requestId ORDER BY seq";
-
-    /// <summary>
-    /// 列表视图：按「有轨迹即有动作」聚合，左连结果表取终态。
-    /// <c>MIN(at)</c> 是这一单第一次落痕的时间（提交时刻）；<c>at</c> 存的是
-    /// ISO-8601 round-trip 字符串，字典序即时间序，所以排序可直接用它。
-    /// 未收口的动作没有结果行，<c>status</c> 为 NULL —— 不在这里补 pending 判断，
-    /// 待办队列由 <c>action_checkpoints</c> 单独提供，两件事不混。
-    /// </summary>
-    private const string RecentSql =
-        "SELECT t.request_id AS RequestId, t.intent AS ActionKey, MIN(t.at) AS At, " +
-        "r.status AS Status, r.code AS Code, r.external_id AS ExternalId " +
-        "FROM action_trace t LEFT JOIN action_results r ON r.request_id = t.request_id " +
-        "GROUP BY t.request_id, t.intent, r.status, r.code, r.external_id " +
-        "ORDER BY MIN(t.at) DESC LIMIT @limit";
-
-    private readonly IDbConnectionFactory _connections;
+    private readonly IDbContextFactory<ActionStoreDbContext> _db;
     private readonly IActionOriginProvider? _origin;
     private int _writeAttempts;
 
@@ -44,9 +25,9 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
     /// </param>
     public SqliteTraceStore(IDbConnectionFactory connections, IActionOriginProvider? origin = null)
     {
-        _connections = connections;
-        _origin = origin;
         ActionStoreSchema.Ensure(connections);
+        _db = new ActionStoreDbContextFactory(connections);
+        _origin = origin;
     }
 
     /// <summary>false 用于验证「轨迹写不进去必须拒绝」这道门禁，不改变已落库数据。</summary>
@@ -62,30 +43,24 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
 
         try
         {
-            using var connection = _connections.Create();
-            var written = await connection.ExecuteAsync(new CommandDefinition(
-                "INSERT INTO action_trace" +
-                "(request_id, stage, outcome, intent, arguments, approver, result, external_id, at, " +
-                " conversation_id, client_message_id) " +
-                "VALUES(@requestId, @stage, @outcome, @intent, @arguments, @approver, @result, @externalId, @at, " +
-                " @conversationId, @clientMessageId)",
-                new
-                {
-                    requestId = trace.RequestId,
-                    stage = trace.Stage,
-                    outcome = trace.Outcome,
-                    intent = trace.Intent,
-                    arguments = trace.Arguments,
-                    approver = trace.Approver,
-                    result = trace.Result,
-                    externalId = trace.ExternalId,
-                    at = trace.At.ToString("o", CultureInfo.InvariantCulture),
-                    // 关联键取自作用域：写入端补齐，事件本身不携带。取不到为 NULL（HTTP 递单入口）。
-                    conversationId = _origin?.ConversationId,
-                    clientMessageId = _origin?.ClientMessageId,
-                },
-                cancellationToken: ct));
-            return new AuditWriteResult(written == 1, "written");
+            await using var db = await _db.CreateDbContextAsync(ct);
+            db.Traces.Add(new ActionTraceRow
+            {
+                RequestId = trace.RequestId,
+                Stage = trace.Stage,
+                Outcome = trace.Outcome,
+                Intent = trace.Intent,
+                Arguments = trace.Arguments,
+                Approver = trace.Approver,
+                Result = trace.Result,
+                ExternalId = trace.ExternalId,
+                At = trace.At.ToString("o", CultureInfo.InvariantCulture),
+                // 关联键取自作用域：写入端补齐，事件本身不携带。取不到为 NULL（HTTP 递单入口）。
+                ConversationId = _origin?.ConversationId,
+                ClientMessageId = _origin?.ClientMessageId,
+            });
+            await db.SaveChangesAsync(ct);
+            return new AuditWriteResult(true, "written");
         }
         catch (Exception ex)
         {
@@ -96,9 +71,12 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
 
     public async ValueTask<IReadOnlyList<TraceEvent>> AuditTrailAsync(string requestId, CancellationToken ct)
     {
-        using var connection = _connections.Create();
-        var rows = await connection.QueryAsync<TraceRow>(
-            new CommandDefinition(SelectSql, new { requestId }, cancellationToken: ct));
+        await using var db = await _db.CreateDbContextAsync(ct);
+        var rows = await db.Traces.AsNoTracking()
+            .Where(x => x.RequestId == requestId)
+            .OrderBy(x => x.Seq)
+            .ToListAsync(ct);
+
         return rows.Select(row => new TraceEvent(
             requestId,
             row.Stage,
@@ -112,43 +90,49 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
             .ToArray();
     }
 
+    /// <summary>
+    /// 列表视图：按「有轨迹即有动作」聚合，取终态。
+    /// <c>MIN(at)</c> 是这一单第一次落痕的时间（提交时刻）；<c>at</c> 存的是
+    /// ISO-8601 round-trip 字符串，字典序即时间序，所以排序可直接用它。
+    /// 未收口的动作没有结果行，<c>status</c> 为 NULL —— 不在这里补 pending 判断，
+    /// 待办队列由 <c>action_checkpoints</c> 单独提供，两件事不混。
+    /// </summary>
     public async ValueTask<IReadOnlyList<ActionSummary>> RecentAsync(int limit, CancellationToken ct)
     {
         // 上限兜底：调用方传 0/负数时给一个有限值，避免一次拉全表。
         var take = limit is > 0 and <= 500 ? limit : 50;
 
-        using var connection = _connections.Create();
-        var rows = await connection.QueryAsync<SummaryRow>(
-            new CommandDefinition(RecentSql, new { limit = take }, cancellationToken: ct));
-        return rows.Select(row => new ActionSummary(
-            row.RequestId,
-            row.ActionKey,
-            DateTimeOffset.Parse(row.At, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-            row.Status,
-            row.Code,
-            row.ExternalId))
-            .ToArray();
-    }
+        await using var db = await _db.CreateDbContextAsync(ct);
 
-    private sealed class SummaryRow
-    {
-        public string RequestId { get; set; } = string.Empty;
-        public string ActionKey { get; set; } = string.Empty;
-        public string At { get; set; } = string.Empty;
-        public string? Status { get; set; }
-        public string? Code { get; set; }
-        public string? ExternalId { get; set; }
-    }
+        // 先按 (请求号, 动作键) 聚合出提交时刻——这一步在库里做，不拉全表。
+        var groups = await db.Traces.AsNoTracking()
+            .GroupBy(x => new { x.RequestId, x.Intent })
+            .Select(g => new { g.Key.RequestId, g.Key.Intent, At = g.Min(x => x.At) })
+            .OrderByDescending(x => x.At)
+            .Take(take)
+            .ToListAsync(ct);
 
-    private sealed class TraceRow
-    {
-        public string Stage { get; set; } = string.Empty;
-        public string Outcome { get; set; } = string.Empty;
-        public string Intent { get; set; } = string.Empty;
-        public string Arguments { get; set; } = string.Empty;
-        public string? Approver { get; set; }
-        public string? Result { get; set; }
-        public string? ExternalId { get; set; }
-        public string At { get; set; } = string.Empty;
+        if (groups.Count == 0)
+            return [];
+
+        // 再取这些请求号的终态。结果表按 request_id 唯一，所以是一对一，不会放大行数。
+        var ids = groups.Select(g => g.RequestId).ToList();
+        var settled = await db.Results.AsNoTracking()
+            .Where(x => ids.Contains(x.RequestId))
+            .Select(x => new { x.RequestId, x.Status, x.Code, x.ExternalId })
+            .ToListAsync(ct);
+        var byId = settled.ToDictionary(x => x.RequestId, StringComparer.Ordinal);
+
+        return groups.Select(g =>
+        {
+            byId.TryGetValue(g.RequestId, out var result);
+            return new ActionSummary(
+                g.RequestId,
+                g.Intent,
+                DateTimeOffset.Parse(g.At, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                result?.Status,
+                result?.Code,
+                result?.ExternalId);
+        }).ToArray();
     }
 }

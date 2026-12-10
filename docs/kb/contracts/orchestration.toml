@@ -102,6 +102,12 @@ strength = "真闸门 + 脚本化域：抵消与查证都提交给真的 ActionR
 mutation = "三处实测：把「只有 Failed 才补偿」改成「非成功就补偿」→ S3/S4/S5/S9 四条红；去掉查证目标必须只读的检查 → S9 红；把补偿请求号改成每次新生成 → S6 红（两次收场产生两条抵消）"
 [[contract.evidence]]
 kind = "test"
+path = "tests/AgentWorkbench.EndToEndTests/CrossSystemFlowChainTests.cs"
+cases = ["ChainC_跨系统链_挂起批准续跑失败收场补偿归档"]
+strength = "端到端链 + 真 SQLite：真 ActionSetRegistry / ActionRunService / ActionOrchestrator / FlowCatalog / FlowSettlementGate，只有两个动作域的协议层是替身（因为「对方被调了几次、顺序是什么」要数得出来）。链走满「挂起 → 批准 → 续跑 → 第二步被对方拒绝 → 链终态 failed → 拒绝臂 → 允许臂 → 补偿挂起 → 批准 → 归档」。这一条补的是 ApplicationTests 里用内存实现验不出来的那段：收场门面的两个依赖（链级存储与真动作闸）都是真的，12-10 的 500 就是这段没被合起来跑过"
+mutation = "把链级存储的终态 upsert 改回 INSERT OR IGNORE、步骤状态写成自赋值 → 链红在「续跑后第 1 步应为 succeeded」（2026-12-10 实测）；把 ActionRunService 的 beforeImage 赋值删掉 → 链红在「前像非空」（2026-12-10 实测）"
+[[contract.evidence]]
+kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementLiveTests.cs"
 cases = ["真连_第二步被拒后补偿第一步_并答得出两边状态"]
 strength = "真连两套系统：Odoo 真建部门并批准执行，Dolibarr 用不存在的供应商真拒采购单（对方给的理由，不是我们编的），补偿挂起→批准→归档，最后按 id 回读 active=false。按真实审批节奏走了三遍 submit/approve，顺带验了挂起传播与幂等续跑"
@@ -130,8 +136,14 @@ cases = ["P03_1_编排终态落链级记录且能按请求号反查"]
 strength = "编排级：真 ActionOrchestrator 注入内存链级存储，终态后按流程号与请求号各查一次，断言步骤序、动作键与请求号逐字对得上"
 mutation = "去掉 SubmitAsync 四个返回点的 RecordAsync 调用 → 本条红（record 为 null）"
 [[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteFlowAuditStoreTests.cs"
+cases = ["P03_2_真SQLite写入后能按流程号读回且步骤顺序不变", "P03_3_续跑之后终态与步骤状态被覆盖而不是停在首次", "P03_4_同一份记录重复写入结果不变", "P03_5_按任一请求号反查得到同一条链", "P03_6_收场决定只写一次且不改终态"]
+strength = "真 SQLite 临时库 + 新实例读回（模拟重启）：写入后按流程号读回字段逐项对；续跑后终态与步骤状态被覆盖；同一份记录写三次行数仍为一；按两个请求号都能反查到同一条链；收场决定只写一次且不改终态。这一片补的是此前声明存在、实际不存在的存储层判据——补之前 P03 只有内存实现过测，而内存实现的 TryAdd 与 SQLite 的 INSERT OR IGNORE 是同一个「首次写赢」，两边同错"
+mutation = "把 StepRow 从可变类改回 record StepRow(int …) → P03_2/P03_3/P03_5/P03_6 四条抛 InvalidOperationException（SQLite INTEGER 是 long，位置构造器要求精确类型），即线上那次 500 的原文（2026-12-10 实测）；把终态 upsert 改回 INSERT OR IGNORE → 只有 P03_3 红（2026-12-10 实测）；去掉步骤的 ON CONFLICT DO UPDATE → P03_3 红"
+[[contract.evidence]]
 kind = "gap"
-reason = "只验了内存实现的反查；SQLite 落库与跨进程重启后的可读性由存储层判据覆盖，未在编排级真跑"
+reason = "存储层判据已补齐并实测能红（见上一条），但登记在册、仍缺的三件不在这里自欺：①收场决定按「第一次」落，第一次若基于过期状态（链还停在 suspended 时点了收场）就先写进 wait_approval，之后真收场成 compensate 也改不掉，实测记录停在 wait_approval；②链级步骤不存终态码，收场结论里的原因于是只剩一对空括号；③收场请求号是 settle::<flow>::<kind> 这种拼接串，没走 ActionRequestId.Derive"
 
 [[contract]]
 id = "ORCH-UNKNOWN-001"

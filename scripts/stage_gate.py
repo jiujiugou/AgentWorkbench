@@ -6,12 +6,18 @@
 退出码 0 = PASS，1 = BLOCKED，2 = 参数或运行错误。
 
 **这一格的判据住在哪：** `Sxx` 现在只表示「一次 run 的第几步」，不再是测试文件编号。
-`Segments/SxxSegments.cs` 是**断言帮助类**，本身没有 [Fact]；真正把它们串起来跑的是
-`RuntimeFlowChainTests` 的两条链（ChainA 免审批 / ChainB 走审批）。所以本脚本做两件事：
+`Segments/SxxSegments.cs` 是**断言帮助类**，本身没有 [Fact]；真正把它们串起来跑的是链测试。
+链有三条：
+- `RuntimeFlowChainTests` 的甲（免审批）与乙（走审批）；
+- `CrossSystemFlowChainTests` 的丙（跨系统：挂起 → 批准 → 续跑 → 失败 → 收场 → 补偿），
+  它用真 SQLite，因为存储与收场这两段在内存实现里验不出来——12-10 真跑暴露的 400/500
+  正是「内存实现过了、真存储没验」的产物。
+
+所以本脚本做两件事：
 
 1. 先确认这一格有没有装置：在链测试源码里找 `SxxSegments.`。找不到 → BLOCKED，
    并且**点名**「本格没有装置」，不许用「0 条判据绿」含混过去。
-2. 再跑那两条链，按 TRX 判定。两条链是整个 run 的判据，任一红 → 本格 BLOCKED。
+2. 再跑全部三条链，按 TRX 判定。三条链是整个 run 的判据，任一红 → 本格 BLOCKED。
 
 这条设计回答了原来那个 bug：旧版按 `FullyQualifiedName~S06` 过滤 ApplicationTests，
 而 S 段早在重构时搬去了 EndToEndTests，于是每一格都 0 命中、永远 BLOCKED——
@@ -29,10 +35,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 流程格全部由这两条链覆盖，所以只跑一个工程、一个过滤器。
+# 流程格全部由这些链覆盖，所以只跑一个工程、一个过滤器。
 E2E_PROJECT = ROOT / "tests" / "AgentWorkbench.EndToEndTests" / "AgentWorkbench.EndToEndTests.csproj"
 CHAIN_SOURCE = ROOT / "tests" / "AgentWorkbench.EndToEndTests" / "RuntimeFlowChainTests.cs"
-CHAIN_FILTER = "FullyQualifiedName~RuntimeFlowChainTests"
+# 甲/乙（一次 run 的主干）与丙（跨系统链，真 SQLite）。少跑任何一条，这一格就不算有判据。
+CHAIN_FILTER = "FullyQualifiedName~RuntimeFlowChainTests|FullyQualifiedName~CrossSystemFlowChainTests"
 
 SEGMENTS = ROOT / "tests" / "AgentWorkbench.EndToEndTests" / "Segments"
 
@@ -131,7 +138,7 @@ def main() -> int:
             print("   - 未执行：" + name)
         return 1
 
-    print(f"{key} PASS 由 ChainA/ChainB 覆盖，{total}/{total} 条链判据绿")
+    print(f"{key} PASS 由 ChainA/ChainB/ChainC 覆盖，{total}/{total} 条链判据绿")
     return 0
 
 
