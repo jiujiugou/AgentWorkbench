@@ -86,10 +86,10 @@ path = "tests/AgentWorkbench.UnitTests/Domains/Procurement/ProcurementFlowTests.
 expect = 8
 
 [[documents.fact]]
-claim = "收场判据 9 条（确定失败才抵消、抵消需人点头、不确定先查证、查证说没有才转抵消、同号只一条、结案答两边、无补偿不猜、查证目标只读）"
+claim = "收场判据 22 条（确定失败才抵消、抵消需人点头、不确定先查证、查证说没有才转抵消、同号只一条、结案答两边、无补偿不猜、查证目标只读、终态与挂起态不收场、查证声明归属与下标越界、托管保留与空参数守卫）"
 check = "test-count"
 path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementTests.cs"
-expect = 9
+expect = 22
 
 [[documents.fact]]
 claim = "跨系统收场真连判据 1 条（Odoo 建部门 / Dolibarr 真拒 / 补偿归档 / 按 id 回读 active=false）"

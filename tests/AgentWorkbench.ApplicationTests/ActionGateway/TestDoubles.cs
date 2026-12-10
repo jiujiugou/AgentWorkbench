@@ -95,12 +95,28 @@ public sealed class StubSpecRegistry : IActionSpecRegistry
     /// </summary>
     public bool MatchKey { get; set; }
 
+    /// <summary>
+    /// 按键注册多个规格。非空时按 ActionKey 严格查找，<see cref="Spec"/> 不再兜底。
+    ///
+    /// <para>
+    /// 为什么需要它：动作级回查口与前像读口都要求「声明的键必须在本域解析到一个<b>只读</b>动作」。
+    /// 只有一个 spec 的注册表造不出「声明了键，但它指向一个有副作用的写动作」这道现场，
+    /// 于是那条拒绝分支没有任何用例能覆盖。
+    /// </para>
+    /// </summary>
+    public Dictionary<string, ActionSpec> ByKey { get; } = new(StringComparer.Ordinal);
+
     public ValueTask<ActionSpec?> FindAsync(string actionKey, CancellationToken ct)
-        => ValueTask.FromResult(
+    {
+        if (ByKey.Count > 0)
+            return ValueTask.FromResult(ByKey.TryGetValue(actionKey, out var found) ? found : null);
+        return ValueTask.FromResult(
             MatchKey && !string.Equals(Spec?.ActionKey, actionKey, StringComparison.Ordinal) ? null : Spec);
+    }
 
     public ValueTask<IReadOnlyList<ActionSpec>> ListAsync(CancellationToken ct)
-        => ValueTask.FromResult<IReadOnlyList<ActionSpec>>(Spec is null ? [] : [Spec]);
+        => ValueTask.FromResult<IReadOnlyList<ActionSpec>>(
+            ByKey.Count > 0 ? [.. ByKey.Values] : Spec is null ? [] : [Spec]);
 }
 
 public sealed class CountingExecutor : IActionExecutor

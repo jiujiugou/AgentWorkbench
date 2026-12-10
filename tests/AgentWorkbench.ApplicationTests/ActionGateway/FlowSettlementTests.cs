@@ -57,6 +57,8 @@ public sealed class FlowSettlementTests
         Assert.Equal(ArchiveKey, settle.Compensation!.ActionKey);
         // 抵消一次已发生的外部副作用，动作闸不会自己点头：补偿先停在等审批，零外部调用。
         Assert.Equal(ActionStatuses.Pending, settle.Compensation.Result.Status);
+        // 补偿不是流程里的某一步：下标必须是 -1，否则会被当成「第 N 步又执行了一次」。
+        Assert.Equal(-1, settle.Compensation.Index);
         Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
 
         // 批准之后才真的抵消，且带的是第一步留下的外部单号（不是配置名、不是猜的 id）。
@@ -282,7 +284,330 @@ public sealed class FlowSettlementTests
         Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
     }
 
+    /// <summary>
+    /// 收场分叉的四个入口本身：走完 / 等审批 / 停下但没有停止步 / 确定失败但一步没做成。
+    ///
+    /// 这四条都不会走到「补偿」或「查证」，正因为它们是<b>什么都不做</b>的分支，
+    /// 最容易写成「顺手补一下」——而补一下就抹掉了本不该碰的东西。
+    /// </summary>
+    [Fact]
+    public async Task S10_流程已走完时不收场只交现状()
+    {
+        var (settlement, _, _, hr, buy) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var result = FlowResultOf(FlowStates.Completed,
+            [Outcome(0, CreateKey, ActionStatuses.Succeeded, externalId: "42"),
+             Outcome(1, DraftKey, ActionStatuses.Succeeded, externalId: "43")],
+            stopped: null);
+
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.None, settle.Decision);
+        Assert.Null(settle.Compensation);
+        Assert.Null(settle.Verification);
+        Assert.Equal(2, settle.Completed.Count);      // 现状照交，供结案回答「两边现在什么状态」
+        Assert.Empty(hr.Executed);
+        Assert.Empty(buy.Executed);
+        // 结案一行要能看出是哪条链、什么结论——这是日志与工具回话唯一带得走的东西。
+        Assert.Contains(flow.FlowId, settle.Summary());
+        Assert.Contains(SettlementDecisions.None, settle.Summary());
+    }
+
+    /// <summary>
+    /// 停在等审批：那一步一次外部调用都没有（pending 的语义），所以既没有要抵的，也没有要问的。
+    /// 关键在两处：拒绝补偿，且<b>停止步为空时不要凭空造一个</b>。
+    /// </summary>
+    [Fact]
+    public async Task S11_停在等审批时既不补偿也不查证()
+    {
+        var (settlement, _, _, hr, _) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var done = Outcome(0, CreateKey, ActionStatuses.Succeeded, externalId: "42");
+
+        // 分支一：没有人停在半路（整条链挂在「下一步要审批」上）。
+        var nothingStopped = await settlement.SettleAsync(
+            flow, FlowResultOf(FlowStates.Suspended, [done], stopped: null), "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.WaitApproval, nothingStopped.Decision);
+        Assert.Null(nothingStopped.Stopped);
+        Assert.Null(nothingStopped.Compensation);
+
+        // 分支二：确实有一步停在 pending，现状要照交（审批人得知道停在哪）。
+        var pending = Outcome(1, DraftKey, ActionStatuses.Pending, "approval");
+        var stoppedAtPending = await settlement.SettleAsync(
+            flow, FlowResultOf(FlowStates.Suspended, [done], pending), "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.WaitApproval, stoppedAtPending.Decision);
+        Assert.NotNull(stoppedAtPending.Stopped);
+        Assert.Equal(1, stoppedAtPending.Stopped!.Index);
+
+        // 两条分支都不该产生任何外部调用。
+        Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
+    }
+
+    /// <summary>
+    /// 失败态却没有停止步：说不出「该问还是该抵」，只能交人。
+    /// 会红：把 Stopped 为空的默认动作猜成补偿——那会抵消一个不知道是否存在的前序步骤。
+    /// </summary>
+    [Fact]
+    public async Task S12_失败态但没有停止步时交人不猜()
+    {
+        var (settlement, _, _, hr, _) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var result = FlowResultOf(FlowStates.Failed,
+            [Outcome(0, CreateKey, ActionStatuses.Succeeded, externalId: "42")], stopped: null);
+
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Hold, settle.Decision);
+        Assert.Contains("没有停止步", settle.Reason);
+        Assert.Null(settle.Compensation);
+        Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
+    }
+
+    /// <summary>
+    /// 对方明确拒绝，但整条链一步都没做成（第一步就失败）：没有东西可抵消，不提交补偿动作。
+    /// 会红：去掉 <c>Completed.Count == 0</c> 那条提前返回——补偿动作会被提交，
+    /// 而它构造参数时会去取一个不存在的「已完成步骤」。
+    /// </summary>
+    [Fact]
+    public async Task S13_确定失败但一步没做成时不提交补偿()
+    {
+        var (settlement, _, _, hr, _) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var result = FlowResultOf(FlowStates.Failed, [],
+            Outcome(0, CreateKey, ActionStatuses.Failed, "upstream_rejected"));
+
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Hold, settle.Decision);
+        Assert.Contains("什么都没碰", settle.Reason);
+        Assert.Null(settle.Compensation);
+        Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
+    }
+
+    /// <summary>
+    /// 没声明怎么查证、而停止步是写动作 → 交人。
+    ///
+    /// <para>
+    /// 这条断言的是<b>依据</b>而不是结论：把「有副作用」这一支去掉之后，代码会退到
+    /// 「拿它自己去查证」，随后在下一关被「查证目标有副作用」拦下——结论同样是 Hold，
+    /// 只有拒绝理由不同。所以这里必须钉住理由，否则两次拒绝看起来一模一样。
+    /// </para>
+    ///
+    /// 会红：把 <c>spec is null || spec.SideEffecting</c> 改成 <c>&amp;&amp;</c>。
+    /// </summary>
+    [Fact]
+    public async Task S14_未声明查证且停止步是写动作时按未声明交人()
+    {
+        var (settlement, _, _, hr, _) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var result = FlowResultOf(FlowStates.Escrowed,
+            [Outcome(0, CreateKey, ActionStatuses.Succeeded, externalId: "42")],
+            Outcome(1, DraftKey, ActionStatuses.Escrowed, "escrowed"));
+
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Hold, settle.Decision);
+        Assert.Contains("未声明怎么查证", settle.Reason);
+        Assert.DoesNotContain("查证目标", settle.Reason);   // 不是「查证目标有副作用」那一支
+        Assert.Null(settle.Verification);
+        Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
+    }
+
+    /// <summary>
+    /// 声明了查证动作，但那个键在本域解析不到：不猜、不问，交人。
+    /// 会红：把「解析不到」当成「原样再问一次」。
+    /// </summary>
+    [Fact]
+    public async Task S15_声明的查证目标不在本域时交人()
+    {
+        var (settlement, orchestrator, _, hr, buy) = NewService();
+        hr.Script[CreateKey] = r => Ok(r, externalId: "42");
+        buy.Script[DraftKey] = r => Escrowed(r);
+
+        var flow = new ActionFlow(
+            "flow.two",
+            [
+                new FlowStep(CreateKey, _ => Args(("name", "B4-Dept"))),
+                new FlowStep(
+                    DraftKey,
+                    h => Args(("ref", h.ExternalId ?? "")),
+                    new FlowVerification("buy.order.absent", _ => Args(("ref", "PO-1")))),
+            ],
+            CompensateFirstStep);
+
+        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Hold, settle.Decision);
+        Assert.Contains("不在任何已装配的动作域", settle.Reason);
+        Assert.Null(settle.Verification);
+        Assert.Empty(buy.Executed.Where(e => e.Key == "buy.order.absent"));
+    }
+
+    /// <summary>
+    /// 查证本身也问不出（查询超时）：托管保留，不许重试原动作、也不许转成补偿。
+    /// 会红：把「其余状态」那支写回 Hold 之外的分支（例如当成 Failed 去抵消）。
+    /// </summary>
+    [Fact]
+    public async Task S16_查证自己也问不出时保留托管不补偿()
+    {
+        var (settlement, orchestrator, _, hr, buy) = NewService();
+        hr.Script[CreateKey] = r => Ok(r, externalId: "42");
+        buy.Script[DraftKey] = r => Escrowed(r);
+        buy.Script[BuyQueryKey] = r => Timeout(r);
+
+        var flow = TwoStepWithVerification(CompensateFirstStep);
+        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Hold, settle.Decision);
+        Assert.Contains("查证未给出可判断的结论", settle.Reason);
+        Assert.NotNull(settle.Verification);
+        Assert.Equal(BuyQueryKey, settle.Verification!.ActionKey);
+        Assert.Null(settle.Compensation);
+        Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
+    }
+
+    /// <summary>
+    /// 停止步的下标落在流程定义之外（记录与定义对不上）：不按下标去取步骤，不崩。
+    /// 会红：把下标检查改成直接 <c>flow.Steps[stopped.Index]</c> —— 越界抛异常。
+    /// </summary>
+    [Fact]
+    public async Task S17_停止步下标越界时按未声明查证处理()
+    {
+        var (settlement, _, _, hr, _) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var result = FlowResultOf(FlowStates.Escrowed,
+            [Outcome(0, CreateKey, ActionStatuses.Succeeded, externalId: "42")],
+            Outcome(9, DraftKey, ActionStatuses.Escrowed, "escrowed"));
+
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Hold, settle.Decision);
+        Assert.Null(settle.Compensation);
+        Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
+    }
+
+    /// <summary>
+    /// 停止步正好是第 0 步：仍要按定义取它的查证声明，不能因为下标是 0 就当成「没有这一步」。
+    /// 会红：把 <c>stopped.Index &gt;= 0</c> 写成 <c>&gt; 0</c>——第一步的声明会被丢掉，
+    /// 退化成「没声明查证」直接交人。
+    /// </summary>
+    [Fact]
+    public async Task S18_停止步是第一步时仍按定义取查证声明()
+    {
+        var (settlement, _, _, hr, _) = NewService();
+        hr.Script[QueryKey] = r => Ok(r, externalId: "42");
+
+        var flow = new ActionFlow(
+            "flow.two",
+            [
+                new FlowStep(CreateKey, _ => Args(("name", "B4-Dept")),
+                    new FlowVerification(QueryKey, _ => Args(("name", "B4-Dept")))),
+                new FlowStep(DraftKey, _ => Args(("ref", ""))),
+            ],
+            CompensateFirstStep);
+
+        var result = FlowResultOf(FlowStates.Escrowed, [],
+            Outcome(0, CreateKey, ActionStatuses.Escrowed, "escrowed"));
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Resume, settle.Decision);
+        Assert.Equal(QueryKey, settle.Verification!.ActionKey);
+    }
+
+    /// <summary>
+    /// 停止步的动作键不在任何已装配的域里：拿不到规格，也就判不了它是读还是写 → 交人。
+    /// 会红：把 <c>owner is null ? null : …</c> 改成直接取 <c>owner.Specs</c>——空引用。
+    /// </summary>
+    [Fact]
+    public async Task S19_停止步的动作不在任何域时交人()
+    {
+        var (settlement, _, _, hr, _) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var result = FlowResultOf(FlowStates.Escrowed,
+            [Outcome(0, CreateKey, ActionStatuses.Succeeded, externalId: "42")],
+            Outcome(1, DraftKey, ActionStatuses.Escrowed, "escrowed") with { ActionKey = "buy.unknown" });
+
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Hold, settle.Decision);
+        Assert.Contains("未声明怎么查证", settle.Reason);
+        Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
+    }
+
+    /// <summary>
+    /// 停止步下标恰好等于步骤数（差一格也是越界）：按下标取会抛，必须当成「没有这一步」。
+    /// 会红：把 <c>stopped.Index &lt; flow.Steps.Count</c> 写成 <c>&lt;=</c>。
+    /// </summary>
+    [Fact]
+    public async Task S20_停止步下标等于步骤数时按越界处理()
+    {
+        var (settlement, _, _, hr, _) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var result = FlowResultOf(FlowStates.Escrowed,
+            [Outcome(0, CreateKey, ActionStatuses.Succeeded, externalId: "42")],
+            Outcome(2, DraftKey, ActionStatuses.Escrowed, "escrowed"));   // Steps.Count == 2
+
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Hold, settle.Decision);
+        Assert.Empty(hr.Executed.Where(e => e.Key == ArchiveKey));
+    }
+
+    /// <summary>
+    /// 查证说「其实成了」但对方没给单号：结论里要写「无」，不能是空串。
+    /// 空串会让人以为「单号字段缺失」，而「对方确实没有单号」是一个可判断的事实。
+    /// 会红：把 <c>?? "无"</c> 改成 <c>?? ""</c>。
+    /// </summary>
+    [Fact]
+    public async Task S21_查证成立但没有单号时结论写明无()
+    {
+        var (settlement, orchestrator, _, hr, buy) = NewService();
+        hr.Script[CreateKey] = r => Ok(r, externalId: "42");
+        buy.Script[DraftKey] = r => Escrowed(r);
+        buy.Script[BuyQueryKey] = r => new ActionResult(
+            r.RequestId, ActionStatuses.Succeeded, "ok", null, null, default);
+
+        var flow = TwoStepWithVerification(CompensateFirstStep);
+        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
+
+        Assert.Equal(SettlementDecisions.Resume, settle.Decision);
+        Assert.Contains("无", settle.Reason);
+        Assert.DoesNotContain("外部单号 ）", settle.Reason);
+    }
+
+    /// <summary>
+    /// 收场是外部动作入口：流程与结案结论都是必填，传空要当场抛，不能走到一半再空引用。
+    /// 会红：删掉 SettleAsync 顶部两条 ArgumentNullException 守卫。
+    /// </summary>
+    [Fact]
+    public async Task S22_流程或结论为空时当场抛出()
+    {
+        var (settlement, _, _, _, _) = NewService();
+        var flow = TwoStep(CompensateFirstStep);
+        var result = FlowResultOf(FlowStates.Failed, [], null);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(
+            () => settlement.SettleAsync(null!, result, "wang", CaseId, default).AsTask());
+        await Assert.ThrowsAsync<ArgumentNullException>(
+            () => settlement.SettleAsync(flow, null!, "wang", CaseId, default).AsTask());
+    }
+
     // ---------- 装置 ----------
+
+    private static FlowResult FlowResultOf(
+        string state, IReadOnlyList<FlowStepOutcome> completed, FlowStepOutcome? stopped)
+        => new("flow.two", state, completed, stopped);
+
+    private static FlowStepOutcome Outcome(
+        int index, string actionKey, string status, string? code = null, string? externalId = null)
+        => new(index, actionKey,
+            new ActionRequest($"flow-req-{index}", "wang", actionKey, Args(("k", index)), $"flow-req-{index}"),
+            new ActionResult($"flow-req-{index}", status, code ?? status, externalId, code, default));
 
     private static readonly FlowCompensation CompensateFirstStep = new(
         ArchiveKey,
