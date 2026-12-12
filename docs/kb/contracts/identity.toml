@@ -72,7 +72,7 @@ impl_path = "src/Core/Ports/PortInterfaces.cs"
 impl_symbols = ["IPermissionQuery"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/MultiDomainRoutingTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/MultiDomainRoutingTests.cs"
 cases = ["两个域的请求各自走各自的五道闸与执行体"]
 strength = "路由层：两个域各带自己的 PDP 与执行体，请求不串到对方的判定里"
 mutation = "让所有域共用一个 PDP 实例 → 本条红（另一域的判据会作用到本域请求上）"

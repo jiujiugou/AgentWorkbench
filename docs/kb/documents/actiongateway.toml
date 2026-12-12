@@ -49,23 +49,23 @@ symbols = ["ProposeActionTool", "ProposeAsync"]
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionRunSuccessTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/ActionRunSuccessTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteActionStoreTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutReconciliationTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/TimeoutReconciliationTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/CapabilityDirectoryTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Gates/CapabilityDirectoryTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/DomainSwapAc01Tests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/DomainSwapAc01Tests.cs"
 
 [[documents.evidence]]
 type = "test"
@@ -73,30 +73,30 @@ path = "tests/AgentWorkbench.UnitTests/Domains/Dolibarr/ActionPrimitiveTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionLevelQueryTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/ActionLevelQueryTests.cs"
 
 # 变异测试查出的零覆盖读口与执行期分叉补测（不属于 S 系列）
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/BeforeImageTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/BeforeImageTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RecallModeAssemblyTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/RecallModeAssemblyTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TraceReadPathTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/TraceReadPathTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ExecutionFallbackTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/ExecutionFallbackTests.cs"
 
 [[documents.evidence]]
 type = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RunStoreReadPathTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/RunStoreReadPathTests.cs"
 
-# 批后复查：批准后执行前重走 GateAsync（正本 §3.5 第 4 条）
+# 批后复查：批准后执行前重走 GateAsync（docs/core/动作闸.md「批准后、执行前重走五道闸」）
 [[documents.evidence]]
 type = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/编排约束Tests.cs"

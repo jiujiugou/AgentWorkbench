@@ -176,12 +176,12 @@ expect = 4
 [[documents.fact]]
 claim = "超时归类 6 个方法"
 check = "test-count"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutClassificationTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/TimeoutClassificationTests.cs"
 expect = 6
 
 [[documents.fact]]
 claim = "超时查证 2 个方法"
 check = "test-count"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutReconciliationTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/TimeoutReconciliationTests.cs"
 expect = 2
 

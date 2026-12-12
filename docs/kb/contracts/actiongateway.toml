@@ -32,7 +32,7 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/FailClosedActionGatew
 impl_symbols = ["TraceAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteActionStoreTests.cs"
 cases = ["S4_轨迹写不进去时网关拒绝且零外部调用"]
 strength = "落库臂：真 SQLite 临时库，存储不可用时同样拒绝"
 mutation = "同上"
@@ -46,7 +46,7 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/FailClosedActionGatew
 impl_symbols = ["SubmitWithPolicyAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/PolicyGateTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/PolicyGateTests.cs"
 cases = ["P1_未声明依据跳过制度闸且留痕", "P2_有明确依据放行且引用落审计", "P3_判定模糊强制升级人工_即使动作免审批", "P4_库里没有依据拒绝自动执行_执行体零调用", "P5_判定基础设施不可用拒绝_不放行", "P6_声明了依据但闸未接线_拒绝而非放行", "P7_审批在场时判定模糊由人定夺", "P8_复查时制度改版判无依据_批了也拒绝", "P9_同步审批入口同样被制度闸升级"]
 strength = "模块级：与生产工厂同一份 GateAsync（TestHarness 走解析器构造），四个出口 + 闸缺席 + 两个审批入口 + 复查改版共九条，全部断言终态码与执行体计数"
 mutation = "把 SubmitWithPolicyAsync 里 `case PolicyOutcomes.Weak: escalated = true` 改成 false → P3/P9 红其余 7 绿（2026-12-04 变异实测）；outcome 字符串映射改坏不变红——escalation 由 switch 决定，说明轨迹文案不是判据所在"
@@ -74,7 +74,7 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["RunAsync", "SubmitDeferredAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/CapabilityDirectoryTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Gates/CapabilityDirectoryTests.cs"
 cases = ["C6_有副作用但免审批的动作不挂起", "C3_风险等级不得决定审批"]
 strength = "模块级：同一风险档位下审批结论不同，证明审批不是从风险推出来的"
 mutation = "把挂起判断改回按副作用，或改成按风险等级 → 用例变红"
@@ -96,7 +96,7 @@ impl_symbols = ["ApproveAsync", "GateAsync"]
 kind = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/编排约束Tests.cs"
 cases = ["审批通过后执行前权限被撤销则不得执行"]
-strength = "编排约束级：挂起后把权限查询置为拒绝再批准，断言返回权限拒绝码且执行体 Calls == 0。判据来自正本 §3.5 第 4 条，曾经是真缺口（批后只查 spec 就执行），修复后转绿"
+strength = "编排约束级：挂起后把权限查询置为拒绝再批准，断言返回权限拒绝码且执行体 Calls == 0。判据来自 docs/core/动作闸.md「批准后、执行前重走五道闸」，曾经是真缺口（批后只查 spec 就执行），修复后转绿"
 mutation = "把 ApproveAsync 里的 GateAsync 复查整段删掉，恢复成「查 spec 存在就 Resume + Execute」→ 用例红（2026-12-02 实测：修复前执行体 Calls=1 返回 ok，修复后零调用）"
 
 [[contract]]
@@ -108,13 +108,13 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/InMemoryActionRunStor
 impl_symbols = ["TryBeginExecutionAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionRunSuccessTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/ActionRunSuccessTests.cs"
 cases = ["S3_同request_id只生成一张单"]
 strength = "内存实现：先验终态回放，再清空终态缓存专门验领取路径（否则领取被回放挡住、永远测不到）"
 mutation = "把领取改成恒 true → 第三段真执行，外部单据数变 2，用例变红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteActionStoreTests.cs"
 cases = ["S2_并发同请求号只有一次领取成功", "S6_并发提交同一请求号只产生一次外部副作用", "S9_写现场失败时领取一并回滚", "S10_重复领取不改动已有现场"]
 strength = "真 SQLite 临时库：并发八次只一次领取成功且只留一条 executing；删掉 checkpoint 表逼第二条语句失败，断言幂等行一并回滚、恢复后同号仍可领取；后来者被挡住时不得覆盖现场"
 mutation = "把原子的 INSERT OR IGNORE 换成先查再插 → S2 红；把事务提前提交、两条语句分开写 → S9 的「幂等行必须为 0」变红（实测 2026-12-05）；在 inserted==0 分支里顺手写 checkpoint → S10 的「现场仍是第一次参数」变红（实测 2026-12-05）"
@@ -148,19 +148,19 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["ExecuteAsync", "ReadBeforeImageAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/BeforeImageTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/BeforeImageTests.cs"
 cases = ["P05_1_写之前先读前像_读在写之前且随结果落库", "P05_2_前像读不到时写不发", "P05_3_新建类动作不读前像_但明确落不存在"]
 strength = "协议级替身 + 真 ActionRunService：调用序列首位是读、写之后才有 POST；读失败时 POST 为零；新建类动作不走读、落 exists=false"
 mutation = "关掉 ExecuteAsync 的前像读取段 → P05_1/P05_3 红；把读失败分支改成照写 → P05_2 红（2026-12-10 两条均实测）"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteActionStoreTests.cs"
 cases = ["P05_1b_前像随结果落库_重启后仍读得回"]
 strength = "SQLite 真落库 + 新实例读回：前像与结局同一行，列漏了这条就红"
 mutation = "把 SaveResultAsync 的 before_image 列去掉 → 读回 null，本条红（2026-12-10 实测）"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RecallModeAssemblyTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/RecallModeAssemblyTests.cs"
 cases = ["P05_4_声明可收回却没有前像时装配失败", "P05_5_前像读口不存在或有副作用时装配失败"]
 strength = "装配期真抛错并点名动作键与域名：没有调用外部系统，验的是启动即拦住"
 mutation = "删掉 ValidateBeforeImage 里「可收回必须有前像」的检查 → P05_4 红（2026-12-10 实测）；把读口检查换成「键名非空即放行」→ P05_5 红"
@@ -177,19 +177,19 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["ExecuteAsync", "ResolveQuerySpecAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionRunSuccessTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/ActionRunSuccessTests.cs"
 cases = ["S4_超时只查证不重放写动作"]
 strength = "内存假件：写调用一次、查证一次、外部单据一张"
 mutation = "把未知分支改成再调一次写动作 → 写调用变 2，用例变红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutReconciliationTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/TimeoutReconciliationTests.cs"
 cases = ["传输故障后只查证不重放写动作", "对方明确拒绝不触发查证"]
 strength = "真 MCP 执行体路径 + 计数桩：证明「传输故障 → 未知 → 查证」这条分支在真连链路上可达，且明确拒绝不走查证"
 mutation = "去掉传输故障到未知的归类，或把所有失败都归为未知 → 两条用例分别变红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/ActionLevelQueryTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/ActionLevelQueryTests.cs"
 cases = ["P04_1_每个写动作声明自己的只读回查口", "P04_2_对方明确说没有时判失败而不是托管", "P04_3_超时后按动作声明的回查口查证且写动作零重放"]
 strength = "协议级替身 + 真 ActionRunService：Dolibarr 四个写动作各自声明 QueryKey；回查 404 判失败、问不出落托管；校验超时后 POST 一次、GET 一次，证明查证用的是动作声明的读口而非重放写"
 mutation = "删掉 ReceptionCreate 的 QueryKey 或把 ResolveQuerySpecAsync 改成恒用 set.QuerySpec → P04_1 红（2026-12-09 实测前者）；把 404 改成返回 Unknown → P04_2 红"
@@ -217,13 +217,13 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["ResolveOnce", "GateAsync", "ExecuteAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/MultiDomainRoutingTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/MultiDomainRoutingTests.cs"
 cases = ["两个域的请求各自走各自的五道闸与执行体", "未知动作键在进入任何闸之前被拒绝_零外部调用", "挂起恢复按待办里的动作键找回原域", "两个域声明同一个动作键时装配失败_并点名两方", "工具描述汇总所有域的能力"]
 strength = "双域假件：两个独立的测试域各有自己的桩与计数执行体，断言 A 的请求只增加 A 的计数、B 的请求只增加 B 的计数，且权限闸收到的动作键与各自域一致。单域下这些断言恒真（域被绑几次都是同一个），所以必须有第二个域才证得住"
 mutation = "把 GateAsync 的 `FromActionSet(set, _trace)` 改回 `FromActionSet(_resolver.Sets[0], _trace)`（即构造时固定第一个域）→ 两个域各走各的、挂起恢复两条同时红（2026-12-03 变异实测，5 条中红 2 条，其余 3 条守的是入口拒绝与装配期约束，不受该变异影响）"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TwoBusinessSystemsTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/TwoBusinessSystemsTests.cs"
 cases = ["两个业务体系的动作键合表不冲突且归属唯一", "未配凭据时两域的能力清单照常可见", "能力清单同时列出采购与人事业两家的动作键", "配置写两个域名时组合根装出两个域且顺序与声明一致", "配置里写不认识域名时宿主当场起不来并列出可选值", "不写ActionSets时退回单域配置", "未配凭据时两个域的写动作都零外呼且码可区分"]
 strength = "不用测试替身：Dolibarr 八键与 OdooHr 三键是两域自己的真 Specs，装配走的是生产用的 BuildActionSet + ActionSetRegistry。断言的是「真清单合表不冲突、归属唯一、未装域解析不到」，以及组合根的真配置路径——域名写错必须当场起不来（静默退回会被掩盖成运行时 unknown_action）。变异实测两条：删掉 BuildActionSet 的 OdooHr 分支 → 组合根那条红；把工具描述改回只读 Sets[0] → 能力清单那条红（2026-12-09）"
 [[contract.evidence]]
@@ -239,7 +239,7 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/RunRecoveryService.cs
 impl_symbols = ["RecoverStaleAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RunRecoveryTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/RunRecoveryTests.cs"
 cases = ["R1_执行中崩溃后扫尾查证收口且不重放写动作", "R2_查证明确说没有时判失败且不重放", "R2b_查证问不出结论时落托管且留在待处置队列", "R6_请求快照解码失败时不猜参数而是交给人工", "R7_查证本身失败时保留记录下次再试"]
 strength = "内存假件：写分支抛异常模拟崩溃现场，之后查证分别返回成功 / 明确失败 / 无结论 / 抛异常；计数直接证明写只发生一次、查证只发生一次；R2b 与 R6 还断言托管项确实进了待处置队列（扫尾这条路也遵守「托管有出口」）"
 mutation = "把 VerifyOnlyAsync 换成执行写动作 → R1 的 WriteCallCount 变 2，红；把 ExecuteAsync 的 TryBeginExecutionAsync 换成「只领取、不写 executing」→ R1 扫不到记录，Scanned=0，红；把 R2b 的 escrow 分支改回「写 Unknown 并 Resume」→ 状态与队列两条断言都红（2026-12-09 实测）"
@@ -281,13 +281,13 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["WriteAsync", "ExecuteAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/AuditFailureTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/AuditFailureTests.cs"
 cases = ["F1_执行后审计写失败时结果照落并标记不完整", "F2_审计正常时结果标记为完整", "F3_挂起留痕写不进去时不挂起也不执行", "F4_审批留痕写不进去时不执行且待办留在原地"]
 strength = "阶段级故障注入（只让 approval 或 execute 那一笔失败）：执行后失败断言执行体仍跑一次、结果仍在、标记为假；执行前失败断言执行体零调用、待办撤销或留在原地"
 mutation = "执行段标记写死 true → F1 红；approval/allow 的返回值判断去掉 → F4 红（执行体被调用）；挂起失败后的 Resume 去掉 → F3 的待办撤销断言红（均实测 2026-12-06）"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteActionStoreTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteActionStoreTests.cs"
 cases = ["S11_审计完整性标记随结果落库", "S12_旧表补列后历史行按完整处理"]
 strength = "真 SQLite：写 false 落 0、默认落 1；把表换成旧形状后跑 Ensure，历史行补列后读到 1（不是 NULL）"
 mutation = "INSERT 的 audit_complete 写死 1 → S11 红；补列定义去掉默认值 → S12 红（均实测 2026-12-06）"
@@ -307,7 +307,7 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["ExecuteAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/EscrowOnUnverifiableQueryTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/EscrowOnUnverifiableQueryTests.cs"
 cases = ["查证确认对方没有这条_判失败而不是托管", "查证本身没查成_落托管而不是失败", "托管之后同一请求号再提交_不得产生第二次外部调用"]
 strength = "编排级假件：三态各一条，断言终态码与写/查计数。第三条证明托管态被去重表继续挡住，且回放回来的是既有托管态（code 是 replayed_from_idempotency，不是重算结论）"
 mutation = "把 `_ => Escrow` 改回 `Fail` → 第二条红；把 Failed 分支删掉（一切非成功都落托管）→ 第一条红；清掉去重表 → 第三条红，外部写次数变 2（均实测 2026-12-09）"
@@ -321,7 +321,7 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/EscrowExitService.cs"
 impl_symbols = ["ListOpenAsync", "CloseAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/EscrowExitTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/EscrowExitTests.cs"
 cases = ["查证不可用的单_必须出现在待处置列表且带得动动作信息", "结束托管_不产生任何外部调用且不改写业务状态", "结束托管_必须留下谁在何时依据什么", "同一条托管_第二次结束不得覆盖第一次的结论"]
 strength = "编排级假件：列表项含动作名/主体/冻结原因/可回收性；结束时写与查计数都不变、状态仍为 escrowed、审计恰一条 stage=escrow 且带审批人；第二次结束返回 null 且收场标记不变"
 mutation = "ExecuteAsync 在 escrowed 时照常 ResumeAsync（删队列项）→ 第一、三、四条红（列表为空）；TryCloseEscrowAsync 去掉「已收场则不写」的前置判断 → 第四条红（accepted 覆盖 rolled_back）（均实测 2026-12-09）"
@@ -335,13 +335,13 @@ impl_path = "src/Host/AgentWorkbench.Webapi/Action/ActionSetRegistry.cs"
 impl_symbols = ["ValidateRecall"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/EscrowExitTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Core/Actions/EscrowExitTests.cs"
 cases = ["声明没有逆动作的动作_不得被结束成已收回", "结束动作不认识时_不得写任何状态"]
 strength = "编排级假件：拒绝后收场标记仍为空、条目仍在待处置列表——证明拒绝没有留下半截痕迹"
 mutation = "去掉 CloseAsync 里的 AllowedFor 判断 → 第一条红；去掉 IsKnown 判断 → 第二条红（均实测 2026-12-09）"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/RecallModeAssemblyTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Host/Action/RecallModeAssemblyTests.cs"
 cases = ["回收声明拼错时装配失败_并点名动作与域与合法取值", "声明可自动收回但动作没有副作用时装配失败", "没声明回收方式时按未声明处理_不得悄悄等于可自动收回", "三种合法声明都能装配_不被门禁误杀"]
 strength = "装配期：两条失败路径都点名动作键与域名，第三条钉住默认值不是 automatic，第四条防门禁误杀"
 mutation = "去掉未知取值检查 → 第一条红；把默认值改成 automatic → 第三条红；去掉 automatic+无副作用检查 → 第二条红（均实测 2026-12-09）"

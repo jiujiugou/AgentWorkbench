@@ -96,7 +96,7 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionSettlement/FlowSettlementServ
 impl_symbols = ["SettleAsync", "CompensateAsync", "VerifyFirstAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowSettlementTests.cs"
 cases = ["S1_第二步明确失败时补偿作为独立动作过闸并抵消第一步", "S2_补偿必须人工点头_驳回时零外部调用", "S3_第二步不确定时先查证且不补偿", "S4_声明了查证定义时提交一次只读查询", "S5_查证明确说没有时才转为补偿", "S6_同一流程重复收场只产生一条补偿动作", "S7_结案答得出两边各是什么状态", "S8_没有声明补偿时确定失败也不猜动作", "S9_查证目标有副作用时拒绝查证"]
 strength = "真闸门 + 脚本化域：抵消与查证都提交给真的 ActionRunService（五道闸、审批挂起、幂等表、审计都是真的），域的执行体按动作键返回「成功 / 明确拒绝 / 托管」三种现场。所以「补偿过闸」不是断言编排内部，而是观察真实闸门的结果：补偿先落 pending、批准后才执行、驳回时外部零调用"
 mutation = "三处实测：把「只有 Failed 才补偿」改成「非成功就补偿」→ S3/S4/S5/S9 四条红；去掉查证目标必须只读的检查 → S9 红；把补偿请求号改成每次新生成 → S6 红（两次收场产生两条抵消）"
@@ -108,13 +108,13 @@ strength = "端到端链 + 真 SQLite：真 ActionSetRegistry / ActionRunService
 mutation = "把链级存储的终态 upsert 改回 INSERT OR IGNORE、步骤状态写成自赋值 → 链红在「续跑后第 1 步应为 succeeded」（2026-12-10 实测）；把 ActionRunService 的 beforeImage 赋值删掉 → 链红在「前像非空」（2026-12-10 实测）"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlementLiveTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Live/FlowSettlementLiveTests.cs"
 cases = ["真连_第二步被拒后补偿第一步_并答得出两边状态"]
 strength = "真连两套系统：Odoo 真建部门并批准执行，Dolibarr 用不存在的供应商真拒采购单（对方给的理由，不是我们编的），补偿挂起→批准→归档，最后按 id 回读 active=false。按真实审批节奏走了三遍 submit/approve，顺带验了挂起传播与幂等续跑"
 mutation = "把收场分支改成「非成功就补偿」→ 第一步还在等审批时就会被抵消，真连用例在 flow_suspended 处红"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowAuditAndSettlementGateTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowAuditAndSettlementGateTests.cs"
 cases = ["P01_1_无权限主体发起收场时拒绝且零动作提交", "P01_2_有权限主体发起收场时抵消作为独立动作提交", "P01_3_重复发起同号收场只产生一条补偿动作"]
 strength = "入口级：从链级审计只读重建一份流程现场，注入 authorizer 决定谁能发起；拒绝臂断言动作提交面零调用，允许臂断言抵消作为独立动作提交并挂起等审批，重复臂用稳定请求号模拟幂等"
 mutation = "把 Gate 的 authorizer 改成恒 true → P01_1 红（2026-12-09 变异实测）；去掉 requestIdFor 的稳定性 → P01_3 红"
@@ -131,13 +131,13 @@ impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/Act
 impl_symbols = ["RecordAsync", "SubmitAsync"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowAuditAndSettlementGateTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowAuditAndSettlementGateTests.cs"
 cases = ["P03_1_编排终态落链级记录且能按请求号反查"]
 strength = "编排级：真 ActionOrchestrator 注入内存链级存储，终态后按流程号与请求号各查一次，断言步骤序、动作键与请求号逐字对得上"
 mutation = "去掉 SubmitAsync 四个返回点的 RecordAsync 调用 → 本条红（record 为 null）"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/SqliteFlowAuditStoreTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteFlowAuditStoreTests.cs"
 cases = ["P03_2_真SQLite写入后能按流程号读回且步骤顺序不变", "P03_3_续跑之后终态与步骤状态被覆盖而不是停在首次", "P03_4_同一份记录重复写入结果不变", "P03_5_按任一请求号反查得到同一条链", "P03_6_收场决定只写一次且不改终态"]
 strength = "真 SQLite 临时库 + 新实例读回（模拟重启）：写入后按流程号读回字段逐项对；续跑后终态与步骤状态被覆盖；同一份记录写三次行数仍为一；按两个请求号都能反查到同一条链；收场决定只写一次且不改终态。这一片补的是此前声明存在、实际不存在的存储层判据——补之前 P03 只有内存实现过测，而内存实现的 TryAdd 与 SQLite 的 INSERT OR IGNORE 是同一个「首次写赢」，两边同错"
 mutation = "把 StepRow 从可变类改回 record StepRow(int …) → P03_2/P03_3/P03_5/P03_6 四条抛 InvalidOperationException（SQLite INTEGER 是 long，位置构造器要求精确类型），即线上那次 500 的原文（2026-12-10 实测）；把终态 upsert 改回 INSERT OR IGNORE → 只有 P03_3 红（2026-12-10 实测）；去掉步骤的 ON CONFLICT DO UPDATE → P03_3 红"
@@ -185,7 +185,7 @@ cases = ["批准后恢复走到对账且已挂起步骤不重做"]
 strength = "真链路级：批准第二环后从头发起，断言采购单仍只有一张、收货与对账各一次——真动作闸的终态回放带回了单号，编排才能继续交接"
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/OrchestrationRestartTests.cs"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/OrchestrationRestartTests.cs"
 cases = ["四环流程跨三次进程重启仍能走到终态且只有一张采购单"]
 strength = "跨进程级：每次都是全新的 store / 审计 / service / orchestrator，只共享 SQLite 文件与对方台账（对方系统本来就在我们进程外）。三次重启分别做挂起、批准、恢复，断言最终一张单、审计能按请求号反查"
 mutation = "把 SqliteActionRunStore 换成 InMemoryActionRunStore（等于重启丢状态）→ 用例红（2026-12-02 实测），证明它真在测持久化而不是恒真"

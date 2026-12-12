@@ -110,7 +110,7 @@ impl_path = "src/Core/Actions/AgentWorkbench.ActionGateway/ActionRunService.cs"
 impl_symbols = ["QuerySpec"]
 [[contract.evidence]]
 kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/ActionGateway/TimeoutReconciliationTests.cs"
+path = "tests/AgentWorkbench.ApplicationTests/Execution/TimeoutReconciliationTests.cs"
 cases = ["传输故障后只查证不重放写动作", "对方明确拒绝不触发查证"]
 strength = "代码层：查证分支被走到、重放分支没被走到"
 mutation = "把查证后的判定改成直接重放"
