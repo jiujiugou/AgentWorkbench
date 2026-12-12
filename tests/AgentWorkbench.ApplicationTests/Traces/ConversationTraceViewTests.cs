@@ -231,7 +231,7 @@ public sealed class ConversationTraceViewTests
             InsertStep(connections, other, 1, "assistant", null, null, "别人的");
             InsertTrace(connections, "req-other", "submit", "allow", "a.b", Conversation, "msg-2");
 
-            // 无关联键的历史行（HTTP 递单入口）也不能被算进来。
+            // 无关联键的历史行也不能被算进来。
             InsertTrace(connections, "req-orphan", "submit", "allow", "a.b", null, null);
 
             var view = await new ConversationTraceReader(connections).ReadAsync(Conversation, Message);

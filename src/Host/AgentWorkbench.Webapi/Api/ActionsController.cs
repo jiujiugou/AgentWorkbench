@@ -62,44 +62,64 @@ public sealed class ActionsController : ControllerBase
         CancellationToken cancellationToken = default)
         => Ok(await _history.RecentAsync(limit, cancellationToken));
 
-    /// <summary>提交一次结构化动作请求。副作用动作返回 202 + Pending，等审批。</summary>
-    [HttpPost]
-    public async Task<IActionResult> Submit([FromBody] ActionSubmitBody body, CancellationToken cancellationToken)
+    /// <summary>
+    /// 动作目录：本次装配了哪些域、每个域声明了哪些能力。
+    ///
+    /// <para>
+    /// 只读展示口，<b>不启动 run、不参与判定</b>。字段全是域在 <see cref="ActionSpec"/> 里写好的元数据，
+    /// 底座只透传不解读——尤其不把 <c>RiskLevel</c> 当判定依据。
+    /// 没有它，动作域这一层就只能靠对话碰运气看到「认不认某个动作」。
+    /// </para>
+    /// </summary>
+    [HttpGet("catalog")]
+    public async Task<IActionResult> Catalog(CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(body.ActionKey))
-            return BadRequest(new { code = "action_key_required" });
-
-        // 输入身份必填。以前允许客户端自报 requestId、为空时服务端随机生成，
-        // 那等于把判重权交给调用方：换个号重放就成了另一件事。现在由 Host 统一算号。
-        if (!InputIdentity.IsPresent(body.ClientMessageId))
-            return BadRequest(new { code = InputIdentity.MissingCode });
-
-        // 归属声明必须齐全（中间件已挡一次，这里双保险）。
-        var (_, userId) = User.Owner();
-        // Subject 走统一身份端口：HTTP 与 Hub 各入口不再各写一遍。
-        // 仍用登录名而不是内部 GUID：动作域的权限判据按人/工号走（PDP 白名单是 "wang" 这类名字），
-        // GUID 只承担会话与档案的归属隔离。两者混用会让真实请求在第 2 道被判 permission_denied。
-        var subject = _subjects.CurrentSubject ?? userId;
-        var argumentsJson = body.Arguments is { } args && args.ValueKind != JsonValueKind.Undefined
-            ? args.GetRawText()
-            : "{}";
-
-        using var document = JsonDocument.Parse(argumentsJson);
-        var arguments = document.RootElement.Clone();
-
-        // 无会话入口：用归属 id 当隔离维度（与工具环的 conversationId 同一位置）。
-        // 规则仍是 Core 那套 ActionRequestId.Derive，Host 只补「必须先有输入身份」这一格。
-        var requestId = InputIdentity.Derive(userId, body.ClientMessageId, body.ActionKey, arguments);
-        var request = new ActionRequest(requestId, subject, body.ActionKey, arguments, requestId);
-
-        var result = await _service.SubmitDeferredAsync(request, cancellationToken);
-
-        return result.Status switch
+        var sets = new List<object>();
+        foreach (var set in _resolver.Sets)
         {
-            ActionStatuses.Pending => Accepted(ToDto(result)),
-            ActionStatuses.Rejected => UnprocessableEntity(ToDto(result)),
-            _ => Ok(ToDto(result)),
-        };
+            var specs = await set.Specs.ListAsync(cancellationToken);
+            sets.Add(new
+            {
+                name = set.Name,
+                specs = specs.Select(s => new
+                {
+                    actionKey = s.ActionKey,
+                    displayName = s.DisplayName,
+                    description = s.Description,
+                    primitive = s.Primitive,
+                    sideEffecting = s.SideEffecting,
+                    requiresApproval = s.RequiresApproval,
+                    riskLevel = s.RiskLevel,
+                    version = s.Version,
+                    recallMode = s.RecallMode,
+                    queryKey = s.QueryKey,
+                    beforeImageQueryKey = s.BeforeImageQueryKey,
+                    beforeImageAbsent = s.BeforeImageAbsent,
+                    hasPolicyBasis = s.PolicyBasis is not null,
+                }),
+            });
+        }
+        return Ok(sets);
+    }
+
+    /// <summary>
+    /// 链目录：有哪几条跨系统链、各走到哪一步。只读，细节走 <c>flows/{flowId}</c>。
+    /// 与动作历史的区别：这里按流程号聚合，回答「那条多步链成没成、怎么收的场」。
+    /// </summary>
+    [HttpGet("flows")]
+    [Authorize(Roles = "owner")]
+    public async Task<IActionResult> Flows(CancellationToken cancellationToken)
+    {
+        if (_flowAudit is null) return Ok(Array.Empty<object>());
+        var records = await _flowAudit.ListAsync(cancellationToken);
+        return Ok(records.Select(r => new
+        {
+            flowId = r.FlowId,
+            state = r.State,
+            settlementDecision = r.SettlementDecision,
+            at = r.At,
+            stepCount = r.Steps.Count,
+        }));
     }
 
     /// <summary>按 request_id 查终态；仍在待审时返回 202，不存在返回 404。</summary>
@@ -343,18 +363,6 @@ public sealed class ActionsController : ControllerBase
         => new(result.RequestId, result.Status, result.Code, result.ExternalId, result.ErrorCode,
             result.Data, escrowOutcome);
 }
-
-/// <summary>
-/// 提交体。Arguments 对底座不透明，这里只做透传。
-/// <c>ClientMessageId</c> = 「这是哪一次输入」，由调用方在发起时生成、重放同一提交体时复用；
-/// 请求号由服务端派生，<b>不接受客户端自报 requestId</b>（那会把判重权交出去）。
-/// 此处「重放」仅指动作判重（<c>action_idempotency</c> 按 requestId 收敛，H4 已验），
-/// 不代表对话 run 幂等——Hub 与 <c>/api/harness/run</c> 都没有输入级去重。
-/// </summary>
-public sealed record ActionSubmitBody(
-    string ActionKey,
-    JsonElement? Arguments,
-    string ClientMessageId);
 
 public sealed record ActionRejectBody(string? Reason);
 

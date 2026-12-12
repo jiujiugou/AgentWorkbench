@@ -22,7 +22,7 @@ namespace AgentWorkbench.ApplicationTests.Traces;
 /// 因为这两个值本来就是「一次输入」的稳定标识。
 /// </para>
 /// <para>
-/// 两条都用「取不到来源端口」做负控：那正是 HTTP 递单入口的真实状态，必须落 NULL 而不是编一个值。
+/// 两条都用「取不到来源端口」做负控：未建作用域时必须落 NULL 而不是编一个值。
 /// </para>
 /// </summary>
 public sealed class TraceCorrelationTests
@@ -123,7 +123,7 @@ public sealed class TraceCorrelationTests
     [Fact]
     public async Task T2_没有来源端口时关联键留空而不是编一个()
     {
-        // HTTP 递单入口不建作用域：这一格必须是 NULL。编一个默认值会让两批数据看起来属于同一次输入。
+        // 未建作用域时这一格必须是 NULL。编一个默认值会让两批数据看起来属于同一次输入。
         var (connections, cleanup) = NewDatabase();
         try
         {

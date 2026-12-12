@@ -7,7 +7,7 @@ public sealed class AgentRunRecord
     public string SessionId { get; set; } = string.Empty;
 
     /// <summary>
-    /// 这次 run 属于「哪一次输入」的客户端消息标识；HTTP 递单入口没有这个概念，为 null。M034。
+    /// 这次 run 属于「哪一次输入」的客户端消息标识；未建作用域时为 null。M034。
     /// <para>
     /// 与 <see cref="SessionId"/> 合起来是动作审计的关联键：一轮 run 可能提零个或多个动作，
     /// 靠这一对把两侧记录归到同一组。它不是幂等键——请求号仍由派生规则算，与它并存。

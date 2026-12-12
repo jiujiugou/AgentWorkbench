@@ -55,7 +55,7 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
                 Result = trace.Result,
                 ExternalId = trace.ExternalId,
                 At = trace.At.ToString("o", CultureInfo.InvariantCulture),
-                // 关联键取自作用域：写入端补齐，事件本身不携带。取不到为 NULL（HTTP 递单入口）。
+                // 关联键取自作用域：写入端补齐，事件本身不携带。取不到为 NULL。
                 ConversationId = _origin?.ConversationId,
                 ClientMessageId = _origin?.ClientMessageId,
             });

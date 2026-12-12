@@ -21,8 +21,8 @@ public interface IActionRunSubmitter
 /// <summary>
 /// 动作运行<b>处置面</b>：宿主审批页用的「看待办 / 批 / 驳 / 查审计」。
 /// <para>
-/// 继承 <see cref="IActionRunSubmitter"/> 是因为宿主同时提供手动提交端点（<c>POST /api/actions</c>），
-/// 而处置本身不隐含提交能力 —— 只是因为两者由同一个实现提供、服务于同一个页面。
+/// 继承 <see cref="IActionRunSubmitter"/> 是因为提交与处置由同一个实现提供、服务于同一套流程，
+/// 而不是因为审批本身隐含提交能力。
 /// </para>
 /// <para>
 /// 与实现分离的理由：这四个能力原本只存在于具体类上，宿主直接依赖具体类。

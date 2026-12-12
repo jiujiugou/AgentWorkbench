@@ -41,7 +41,7 @@ strength = "来源层：无上下文与未认证都返回 null 而不是默认�
 mutation = "把返回 null 改成返回固定账号或 NameIdentifier → 前两条红；把登录名改成 NameIdentifier → 第三条红"
 [[contract.evidence]]
 kind = "gap"
-reason = "HTTP 递单入口在主体名为空时回退到内部标识（ActionsController 的 `?? userId`），方向仍 fail-closed（域侧判 deny），但没有一条判据钉住这个回退，错误码会读成「没权限」而不是「身份不明」；未决问题第 5 条"
+reason = "宿主内部调用（审批/收场）在主体名为空时回退到内部标识（`?? userId`），方向仍 fail-closed（域侧判 deny），但没有一条判据钉住这个回退，错误码会读成「没权限」而不是「身份不明」；未决问题第 5 条"
 
 [[contract]]
 id = "IDENTITY-SCOPE-001"
@@ -97,7 +97,8 @@ cases = ["两次登记只留最后一次", "空结果不覆盖已有基准", "�
 strength = "作用域层：合并会撞号所以只留最后一次；空结果不清空；并发两路各自成组；作用域外不抛也不留存"
 mutation = "把 Last 改成累积合并 → 第一条红；空结果时清空 → 第二条红；去掉作用域判断直接写静态字段 → 第三、四条红"
 
-# ── 历史遗留（内容属身份线，随本篇归位；DOC-STATUS-CAS-001 留在形态文档的持久化轴）
+# ── 历史遗留：内容属身份线，随本篇归位
+
 
 [[contract]]
 id = "IDENTITY-WRITE-ROLE-001"
@@ -112,17 +113,3 @@ path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
 cases = ["写端点必须显式声明角色"]
 strength = "扫 Api/ 源码：每个 [HttpPost/Put/Patch/Delete] 检查类级或方法级 [Authorize(Roles=...)]、方法级 [AllowAnonymous]、或白名单；同时断言扫到的写端点数 > 0（防空扫恒真）与白名单无陈旧条目"
 mutation = "去掉 SettingsController 类级 [Authorize(Roles=...)] → 红并点名写端点；降成裸 [Authorize] → 同样红（证明查的是 Roles 不是 Authorize）；白名单塞一个不存在的方法 → 陈旧条目断言红（三条均实测 2026-12-06）"
-
-[[contract]]
-id = "DOC-STATUS-CAS-001"
-section = "4."
-document = "docs/运行形态与边界.md"
-statement = "文档状态更新带期望值，只有当前状态符合才写；返回是否真的写入，在途 Worker 的终态不得覆盖用户的重解析，删除后写不复活记录"
-impl_path = "src/Implementations/AgentWorkbench.Persistence/DocumentRepository.cs"
-impl_symbols = ["UpdateStatusAsync"]
-[[contract.evidence]]
-kind = "test"
-path = "tests/AgentWorkbench.ApplicationTests/Documents/DocumentStatusCasTests.cs"
-cases = ["C1_状态被改成pending后旧Worker的parsed写落空", "C2_删除后Worker写终态落空且不复活文档", "C3_状态符合期望时写入成功且null字段不动"]
-strength = "真 SQLite 临时库（跑真迁移）：先置 parsing，模拟重解析改回 pending，旧 Worker 写 parsed 断言落空且 parsed_at 未被污染；删除后写终态断言落空且记录不存在；正向对照断言 null 字段不动，防止「永远落空」也能让前两条绿"
-mutation = "去掉 Where 的 expectedStatus 条件 → C1 红（实测 2026-12-08，C2 不红因为删除后 id 本就不存在）；落空分支改 return true → C1 与 C2 都红（实测 2026-12-08）。Worker 的终态写入带 expectedStatus=parsing 且落空时不记「已解析」"

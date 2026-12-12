@@ -27,14 +27,10 @@
 换 CLI / 定时任务根本没有重放这回事——**这是 web 宿主特有的面，解法只在 Host，不进 `src/Core`**：
 换域 diff = 0，非 web 宿主也不必伪造输入号。这条边界是 2026-11-09 定下的。
 
-**落在哪**：`Actions/InputIdentity.cs` 是唯一守卫，两条会起工具环的 web 入口都调它。
+**落在哪**：`Actions/InputIdentity.cs` 是唯一守卫，会起工具环的 web 入口只有 Hub，它调它。
 
 - `Hubs/AgentHub.cs`：`ChatRequest.ClientMessageId` 必填。判空在 `Generations.TryAdd` **之前**——
   缺了不建会话、不落 user 消息、不探活、不起 run、不建身份作用域。
-
-- `Controllers/ActionsController.cs`：`ActionSubmitBody.ClientMessageId` 必填，缺了返回 400 +
-  `client_message_id_required`。提交体**不再收 `RequestId` / `IdempotencyKey`**（客户端自报最终判重键
-  等于把判重权交出去）；请求号由 Host 用 `InputIdentity.Derive` 算，无会话入口用归属 id 当隔离维度。
 
 - `Actions/ActionSubjectProvider.cs`：`Begin` 的会话与消息标识改为必填，作用域内身份必非空，
   工具环里的 `IActionOriginProvider` 因而拿得到「这是哪一次输入」。

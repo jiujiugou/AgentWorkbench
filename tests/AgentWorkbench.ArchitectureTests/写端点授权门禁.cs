@@ -60,8 +60,6 @@ public sealed class 写端点授权门禁
     /// </summary>
     private static readonly Dictionary<string, string> Whitelist = new(StringComparer.Ordinal)
     {
-        ["ActionsController.Submit"] =
-            "普通成员提交自己的动作请求是正常业务；审批与拒绝才是 owner 的权限（那两个方法自己标了 Roles）",
         ["AuthController.Logout"] =
             "登出自己，没有全局影响",
         ["ConversationsController.Create"] =

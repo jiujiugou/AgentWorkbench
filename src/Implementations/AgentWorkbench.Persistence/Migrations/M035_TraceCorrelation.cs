@@ -20,7 +20,6 @@ namespace AgentWorkbench.Persistence.Migrations;
 /// </para>
 /// <para>
 /// 历史行为 NULL，不回填：回填要猜，猜错的关联比没有关联更糟——它会让人以为查到了。
-/// HTTP 递单入口（<c>POST /api/actions</c>）不建作用域，那条路径同样为 NULL，属预期。
 /// </para>
 /// <para>
 /// <b>编号为什么是 35：</b>34 曾被一个已删除的迁移（<c>M034_DropLegacyVectorCollection</c>）占用，

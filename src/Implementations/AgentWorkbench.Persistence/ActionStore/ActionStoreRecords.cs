@@ -61,7 +61,7 @@ public sealed class ActionTraceRow
     public string? ExternalId { get; set; }
     public string At { get; set; } = string.Empty;
 
-    /// <summary>「哪一次输入」的关联键，写在落库边界；HTTP 递单入口取不到时为 NULL。</summary>
+    /// <summary>「哪一次输入」的关联键，写在落库边界；取不到来源端口时为 NULL。</summary>
     public string? ConversationId { get; set; }
 
     public string? ClientMessageId { get; set; }
