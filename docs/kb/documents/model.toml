@@ -53,10 +53,10 @@ path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeChatClient
 expect = 14
 
 [[documents.fact]]
-claim = "端点解析与端口边界判据 13 个方法（含未配置返回 null）"
+claim = "端点解析与端口边界判据 12 个方法（含未配置返回 null，端点只来自数据库）"
 check = "test-count"
 path = "tests/AgentWorkbench.UnitTests/Core/Runtime/模型运行时端口.cs"
-expect = 13
+expect = 12
 
 [[documents.fact]]
 claim = "用量计数判据 7 个方法"

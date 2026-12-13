@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.ClientModel;
-using AgentWorkbench.Shared.Options;
-using Microsoft.Extensions.Options;
 using OpenAI;
 
 namespace AgentWorkbench.Runtime.Model;
@@ -10,9 +8,7 @@ namespace AgentWorkbench.Runtime.Model;
 /// <summary>
 /// 解析出的对话端点：供应商 + 模型 + 端点参数。不可变值对象，同时是客户端缓存的输入。
 /// </summary>
-/// <param name="ProviderId">
-/// 来源供应商的主键；<c>null</c> 表示这次走的是 <see cref="ProviderOptions"/> 配置回退，而非数据库里的供应商。
-/// </param>
+/// <param name="ProviderId">来源供应商在数据库里的主键。</param>
 /// <param name="BaseUrl">
 /// OpenAI 兼容端点根地址（通常以 <c>/v1</c> 结尾），会被直接用作 OpenAI SDK 的 Endpoint。
 /// </param>
@@ -23,12 +19,16 @@ namespace AgentWorkbench.Runtime.Model;
 public sealed record ChatEndpoint(long? ProviderId, string BaseUrl, string ApiKey, string Model);
 
 /// <summary>
-/// 运行时解析当前对话端点：优先数据库里激活的供应商 + 默认模型，回退到环境变量 / appsettings。
+/// 运行时解析当前对话端点：唯一来源是数据库里激活的供应商 + 模型，没有配置回退。
 /// 客户端按 (BaseUrl|ApiKey|Model) 缓存，切换模型无需重启。
 /// </summary>
 /// <remarks>
 /// 职责边界：本接口只回答「调哪家、哪个模型」。一次调用的超时 / 重试 / 并发 / 用量统计
 /// 由 <c>AgentWorkbench.Runtime.Model</c> 承担，不在本模块范围内。
+/// <para>
+/// 端点只从设置页写入的数据库读取：没有激活供应商（或供应商没有可用模型名）时返回 <c>null</c>，
+/// 由 Harness 归类为 model_unavailable、前端提示去设置页配置。不再从 appsettings 兜底。
+/// </para>
 /// </remarks>
 public interface IChatClientFactory
 {
@@ -36,12 +36,12 @@ public interface IChatClientFactory
     /// 解析出本次要使用的端点。
     /// </summary>
     /// <param name="modelOverride">
-    /// 调用方指定的模型名；为 <c>null</c> / 空白时，按「该供应商的默认模型 → 该供应商的第一个模型 → 配置节默认模型」依次回退。
+    /// 调用方指定的模型名；为 <c>null</c> / 空白时，按「该供应商的默认模型 → 该供应商的第一个模型」依次回退。
     /// </param>
     /// <param name="cancellationToken">取消令牌，透传给 <see cref="IModelEndpointSource"/> 实现。</param>
     /// <returns>
-    /// 解析出的端点；数据库与配置都不可用时返回 <c>null</c> —— 由调用方决定如何提示「模型未配置」，
-    /// 「未配置」因此是一个可查询的正常状态，而不是异常。
+    /// 解析出的端点；数据库没有激活供应商、或该供应商没有可用模型名时返回 <c>null</c> ——
+    /// 由调用方决定如何提示「模型未配置」，「未配置」因此是一个可查询的正常状态，而不是异常。
     /// </returns>
     Task<ChatEndpoint?> ResolveAsync(string? modelOverride, CancellationToken cancellationToken);
 
@@ -76,19 +76,16 @@ public sealed class ChatClientFactory : IChatClientFactory
     private static readonly ConcurrentDictionary<string, IChatClient> Clients = new();
 
     private readonly IModelEndpointSource _source;
-    private readonly ProviderOptions _fallback;
     private readonly ILogger<ChatClientFactory> _logger;
 
     /// <summary>
     /// 构造函数。
     /// </summary>
     /// <param name="source">内核端口：只回答「数据库侧当前激活的是谁」，实现在 Persistence。</param>
-    /// <param name="fallback">端口无结果时的兜底配置（第二优先级来源）。</param>
     /// <param name="logger">日志。</param>
-    public ChatClientFactory(IModelEndpointSource source, IOptions<ProviderOptions> fallback, ILogger<ChatClientFactory> logger)
+    public ChatClientFactory(IModelEndpointSource source, ILogger<ChatClientFactory> logger)
     {
         _source = source;
-        _fallback = fallback.Value;
         _logger = logger;
     }
 
@@ -99,41 +96,35 @@ public sealed class ChatClientFactory : IChatClientFactory
         using var scope = _logger.BeginScope(new Dictionary<string, object> { ["Operation"] = "ResolveEndpoint" });
         var sw = Stopwatch.StartNew();
 
-        // 第一优先级：数据库侧激活的供应商（用户在「设置」页选中的那条）。
-        // 端口只给事实；模型名四级回退、配置兜底与「都没配 → null」都留在内核，
-        // 因为 Harness 的 model_unavailable 归类与探活都依赖那个 null 语义。
+        // 唯一来源：数据库侧激活的供应商（用户在「设置」页选中的那条）。
+        // 端点与模型名都从这条记录解析；没有就返回 null，由内核归类为 model_unavailable。
         var active = await _source.GetActiveAsync(cancellationToken);
         if (active is not null && !string.IsNullOrWhiteSpace(active.BaseUrl))
         {
             // 模型名回退链，逐级降级直到取到非空模型名：
             //   1) 调用方显式指定（modelOverride）
             //   2) 该供应商标记为「默认」的模型
-            //   3) 该供应商下任意一个模型（列表首个，兜底避免「有供应商却无模型名」）
-            //   4) 配置节里的默认模型
+            //   3) 该供应商下任意一个模型（列表首个）
             var model = modelOverride;
             if (string.IsNullOrWhiteSpace(model))
                 model = active.DefaultModel;
             if (string.IsNullOrWhiteSpace(model))
                 model = active.Models.FirstOrDefault();
-            if (string.IsNullOrWhiteSpace(model))
-                model = _fallback.Model;
 
-            // model! 非空断言：走到这里 model 至少已由 _fallback.Model 兜底，而该配置项带非空默认值。
-            var endpoint = new ChatEndpoint(active.ProviderId, active.BaseUrl, active.ApiKey, model!);
+            // 三级都没有：不编造模型名，按「模型未配置」返回 null（fail-closed）。
+            if (string.IsNullOrWhiteSpace(model))
+            {
+                _logger.LogWarning("Active provider {ProviderId} has no usable model name", active.ProviderId);
+                return null;
+            }
+
+            var endpoint = new ChatEndpoint(active.ProviderId, active.BaseUrl, active.ApiKey, model);
             _logger.LogInformation("Resolved endpoint from active provider {ProviderId} model {Model} in {ElapsedMs}ms", active.ProviderId, model, sw.ElapsedMilliseconds);
             return endpoint;
         }
 
-        // 第二优先级：配置回退（环境变量 / appsettings 的 Provider 节）。ProviderId 置 null，表示来源不是数据库。
-        if (_fallback.IsConfigured)
-        {
-            var endpoint = new ChatEndpoint(null, _fallback.BaseUrl, _fallback.ApiKey, modelOverride ?? _fallback.Model);
-            _logger.LogInformation("Resolved endpoint from fallback config model {Model} in {ElapsedMs}ms", endpoint.Model, sw.ElapsedMilliseconds);
-            return endpoint;
-        }
-
-        // 两者都没有：返回 null 而不是抛异常，让「模型未配置」成为调用方可判定的状态（前端据此提示去设置页）。
-        _logger.LogWarning("No active provider and fallback not configured");
+        // 没有激活供应商：返回 null 而不是抛异常，让「模型未配置」成为调用方可判定的状态（前端据此提示去设置页）。
+        _logger.LogWarning("No active provider configured");
         return null;
     }
 

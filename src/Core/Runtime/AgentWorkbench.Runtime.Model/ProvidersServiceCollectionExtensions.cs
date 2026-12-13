@@ -13,10 +13,10 @@ namespace AgentWorkbench.Runtime.Model;
 public static class ProvidersServiceCollectionExtensions
 {
     /// <summary>
-    /// 注册模型网关：绑定 <see cref="ProviderOptions"/> 配置节、注册 <see cref="IChatClientFactory"/>。
+    /// 注册模型网关：绑定 <see cref="ProviderOptions"/> 的系统提示词、注册 <see cref="IChatClientFactory"/>。
     /// </summary>
     /// <param name="services">服务集合（组合根调用）。</param>
-    /// <param name="configuration">应用配置，用于绑定 <see cref="ProviderOptions.SectionName"/> 节。</param>
+    /// <param name="configuration">应用配置，只用于绑定 <see cref="ProviderOptions.SectionName"/> 节里的 SystemPrompt。</param>
     /// <remarks>
     /// 两点容易误读的地方：
     /// <list type="bullet">
@@ -29,15 +29,11 @@ public static class ProvidersServiceCollectionExtensions
     public static IServiceCollection AddNitroProviders(
         this IServiceCollection services, IConfiguration configuration)
     {
-        // 配置节 Provider：BaseUrl / ApiKey / Model / EmbeddingModel / SupportsTools / SystemPrompt。
-        // 采样温度刻意不在这里：它由 AgentHarnessService 固定，不作为供应商配置项（本模块从不读它）。
-        // 它同时充当「数据库里没有任何供应商时」的回退来源（见 ChatClientFactory.ResolveAsync）。
+        // 配置节 Provider 现在只有 SystemPrompt（宿主级运行参数，与供应商无关）。
+        // 端点（BaseUrl / ApiKey / Model）只从设置页写入的数据库读取，不再从这里兜底。
         services.AddOptions<ProviderOptions>().Bind(configuration.GetSection(ProviderOptions.SectionName));
         services.AddHttpClient();
         services.AddSingleton<IChatClientFactory, ChatClientFactory>();
         return services;
     }
-
-    // 首次启动的种子（写库）不在这里：它属于数据库初始化，已移到持久化层的
-    // ProviderSeedingExtensions。放在本模块会让内核重新编译期依赖存储，端口化就白做了。
 }

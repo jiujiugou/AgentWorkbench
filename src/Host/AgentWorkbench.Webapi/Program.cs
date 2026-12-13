@@ -145,9 +145,8 @@ builder.Services.AddCors(options => options.AddPolicy("spa", policy => policy
 
 var app = builder.Build();
 
-// 启动即迁移，并种子默认供应商
+// 迁移 + 演示账号种子。供应商不再从配置播种：端点只由设置页写入数据库。
 app.InitializeDatabase();
-await app.Services.SeedDefaultProviderAsync();
 await app.Services.SeedDemoIdentityAsync();
 
 app.UseSerilogRequestLogging();

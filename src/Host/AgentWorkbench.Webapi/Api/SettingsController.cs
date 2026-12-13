@@ -64,8 +64,8 @@ public sealed class SettingsController : ControllerBase
         _logger.LogDebug("Get settings: {ElapsedMs}ms", sw.ElapsedMilliseconds);
         return Ok(new
         {
-            baseUrl = endpoint?.BaseUrl ?? _options.BaseUrl,
-            model = endpoint?.Model ?? _options.Model,
+            baseUrl = endpoint?.BaseUrl,
+            model = endpoint?.Model,
             embeddingModel = _knowledge.Embedding.Model,
             systemPrompt = _options.SystemPrompt,
             apiKeyConfigured = !string.IsNullOrWhiteSpace(endpoint?.ApiKey),

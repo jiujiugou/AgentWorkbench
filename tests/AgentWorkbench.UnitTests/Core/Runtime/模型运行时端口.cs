@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,9 +7,7 @@ using System.Threading.Tasks;
 using AgentWorkbench.Domain;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Runtime.Model;
-using AgentWorkbench.Shared.Options;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -17,7 +15,8 @@ namespace AgentWorkbench.UnitTests.Core.Runtime;
 
 /// <summary>
 /// 模型运行时端口化的判据：内核只认识 <see cref="IModelEndpointSource"/>，
-/// 四级回退与「没配模型 → null」的语义留在内核，实现在 Persistence。
+/// 模型名回退链与「没配模型 → null」的语义留在内核，实现在 Persistence。
+/// 端点唯一来源是数据库的激活供应商，不从配置兜底。
 /// </summary>
 /// <remarks>
 /// 这一格不属于六部件里的任何一格（六格是「一次 run 的六个动作」，调哪家模型是 run 之前的环境事实），
@@ -86,7 +85,7 @@ public sealed class 模型运行时端口
         }
     }
 
-    // ── 行为：四级回退链与 null 语义 ──────────────────────────────────
+    // ── 行为：三级模型名回退链与 null 语义 ────────────────────────────
 
     [Fact]
     public async Task 端口有默认模型时_端点用默认模型且沿用数据库来源标识()
@@ -115,20 +114,19 @@ public sealed class 模型运行时端口
         Assert.Equal("https://db.example/v1", endpoint.BaseUrl);
     }
 
+    // 负控：删掉 ResolveAsync 里「模型名为空 → return null」→ 本条红（会返回一个空模型名端点）。
     [Fact]
-    public async Task 模型列表也为空时_模型名取配置兜底_地址仍来自数据库()
+    public async Task 模型列表也为空时_返回null而不是编造模型名()
     {
         var factory = Create(new FakeSource(Db(defaultModel: null, models: [])));
 
         var endpoint = await factory.ResolveAsync(null, default);
 
-        Assert.NotNull(endpoint);
-        Assert.Equal("fallback-model", endpoint.Model);
-        Assert.Equal("https://db.example/v1", endpoint.BaseUrl);
+        Assert.Null(endpoint);
     }
 
     [Fact]
-    public async Task 调用方指定模型时_覆盖端口与配置()
+    public async Task 调用方指定模型时_覆盖端口的默认模型()
     {
         var factory = Create(new FakeSource(Db(defaultModel: "default-model", models: ["model-a"])));
 
@@ -138,39 +136,24 @@ public sealed class 模型运行时端口
         Assert.Equal("override-model", endpoint.Model);
     }
 
-    // 负控：删掉回退分支里的 `modelOverride ??`（一律用配置模型）→ 本条红。
+    // 负控：给 ResolveAsync 加一条「无供应商时用 modelOverride 造端点」→ 本条红。
+    // 模型名不能凭空造端点：BaseUrl/ApiKey 只从数据库来，没供应商就没有地址。
     [Fact]
-    public async Task 无激活供应商时_调用方指定的模型仍覆盖配置()
+    public async Task 无激活供应商时_即使指定模型也返回null()
     {
         var factory = Create(new FakeSource(null));
 
         var endpoint = await factory.ResolveAsync("override-model", default);
 
-        Assert.NotNull(endpoint);
-        Assert.Null(endpoint.ProviderId);
-        Assert.Equal("override-model", endpoint.Model);
-        Assert.Equal("https://fallback.example/v1", endpoint.BaseUrl);
-    }
-
-    [Fact]
-    public async Task 无激活供应商但配置就绪时_走配置兜底()
-    {
-        var factory = Create(new FakeSource(null));
-
-        var endpoint = await factory.ResolveAsync(null, default);
-
-        Assert.NotNull(endpoint);
-        Assert.Null(endpoint.ProviderId);
-        Assert.Equal("fallback-model", endpoint.Model);
-        Assert.Equal("https://fallback.example/v1", endpoint.BaseUrl);
+        Assert.Null(endpoint);
     }
 
     // 最要紧的一条：Harness 的 model_unavailable 归类与探活都依赖这个 null。
     // 负控：把 ResolveAsync 末尾的 return null 改成抛异常或返回空对象 → 本条红。
     [Fact]
-    public async Task 无激活供应商且配置未就绪时_返回null而不是抛异常()
+    public async Task 无激活供应商时_返回null而不是抛异常()
     {
-        var factory = Create(new FakeSource(null), NotConfigured());
+        var factory = Create(new FakeSource(null));
 
         var endpoint = await factory.ResolveAsync(null, default);
 
@@ -231,22 +214,8 @@ public sealed class 模型运行时端口
 
     // ── 装配 ──────────────────────────────────────────────────────────
 
-    private static ChatClientFactory Create(IModelEndpointSource source, ProviderOptions? fallback = null)
-        => new(source, Options.Create(fallback ?? Configured()), NullLogger<ChatClientFactory>.Instance);
-
-    private static ProviderOptions Configured() => new()
-    {
-        BaseUrl = "https://fallback.example/v1",
-        ApiKey = "fallback-key",
-        Model = "fallback-model"
-    };
-
-    private static ProviderOptions NotConfigured() => new()
-    {
-        BaseUrl = "https://fallback.example/v1",
-        ApiKey = "",  // IsConfigured == false
-        Model = "fallback-model"
-    };
+    private static ChatClientFactory Create(IModelEndpointSource source)
+        => new(source, NullLogger<ChatClientFactory>.Instance);
 
     private static ActiveModelProvider Db(string? defaultModel, string[] models)
         => new(7L, "https://db.example/v1", "db-key", defaultModel, models);

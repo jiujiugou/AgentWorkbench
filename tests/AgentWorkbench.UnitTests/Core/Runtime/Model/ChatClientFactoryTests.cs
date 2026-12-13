@@ -1,11 +1,9 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AgentWorkbench.Runtime.Model;
-using AgentWorkbench.Shared.Options;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace AgentWorkbench.UnitTests.Core.Runtime.Model;
@@ -148,9 +146,7 @@ public sealed class ChatClientFactoryTests
     }
 
     private static ChatClientFactory Create()
-        => new(new NeverQueriedSource(),
-            Options.Create(new ProviderOptions()),
-            NullLogger<ChatClientFactory>.Instance);
+        => new(new NeverQueriedSource(), NullLogger<ChatClientFactory>.Instance);
 
     // 每个用例用独立地址：客户端缓存是静态字段，跨用例共用同一进程。
     private static string UniqueUrl() => $"https://model-cache-{Guid.NewGuid():N}.example/v1";

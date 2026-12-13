@@ -7,21 +7,21 @@
 id = "MODEL-ENDPOINT-001"
 section = "3.2"
 document = "docs/core/模型接入.md"
-statement = "端点解析只回答「调哪家、哪个模型」；数据库与配置都不可用时返回空值而不是抛异常，让「模型未配置」成为调用方可判定的状态"
+statement = "端点解析只回答「调哪家、哪个模型」，唯一来源是数据库的激活供应商；没有可用供应商或模型名时返回空值而不是抛异常，让「模型未配置」成为调用方可判定的状态"
 impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ChatClientFactory.cs"
 impl_symbols = ["ResolveAsync", "ChatEndpoint"]
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Runtime/模型运行时端口.cs"
 cases = [
-  "无激活供应商且配置未就绪时_返回null而不是抛异常",
-  "无激活供应商但配置就绪时_走配置兜底",
-  "调用方指定模型时_覆盖端口与配置",
+  "无激活供应商时_返回null而不是抛异常",
+  "无激活供应商时_即使指定模型也返回null",
+  "调用方指定模型时_覆盖端口的默认模型",
   "没有默认模型时_取模型列表首个_不跳到配置",
-  "模型列表也为空时_模型名取配置兜底_地址仍来自数据库",
+  "模型列表也为空时_返回null而不是编造模型名",
 ]
-strength = "端口层：四级回退链逐级钉住；无端点返回 null 而非抛异常，配置兜底与数据库来源标识各自成立"
-mutation = "把末尾的 return null 改成抛异常或返回空对象 → 第一条红；把回退顺序改成跳过供应商默认模型 → 第四条红"
+strength = "端口层：模型名三级回退链逐级钉住；端点只来自激活供应商，无端点/无模型名返回 null 而非抛异常或编造"
+mutation = "把末尾的 return null 改成抛异常或返回空对象 → 第一条红；把回退顺序改成跳过供应商默认模型 → 第四条红；删掉「模型名为空 → null」→ 第五条红"
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Harness/AgentHarnessServiceTests.cs"
