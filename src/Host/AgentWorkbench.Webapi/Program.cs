@@ -75,7 +75,8 @@ builder.Services.AddNitroMemoryPersistence(builder.Configuration);
 builder.Services.AddNitroObservability();
 builder.Services.AddNitroExecutionControl(builder.Configuration);
 builder.Services.AddNitroAgentHarness(builder.Configuration);
-// M1 受控动作链：五道校验 → 挂起审批 → 执行 → 审计。换域只改 Actions:ActionSet。
+// M1 受控动作链：五道校验 → 挂起审批 → 执行 → 审计。
+// 换域改 Actions:ActionSets（多域清单）；只在单域形态下才改 Actions:ActionSet。src/Core 一行不动。
 builder.Services.AddNitroActions(builder.Configuration);
 
 // MaximumParallelInvocationsPerClient 默认 1：同一连接上的 Hub 方法是串行的。
@@ -213,6 +214,12 @@ var actionDomains = string.Join(", ", app.Services
     .Sets
     .Select(s => $"{s.Name}({s.Specs.ListAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult().Count})"));
 
+// 端点唯一来源是数据库激活供应商（上一轮起 Provider 配置节不再有 BaseUrl/ApiKey），
+// 所以「配没配模型」也只能问 IModelEndpointSource，不能读 json——读 json 会恒为 false。
+// 启动期同步取一次：InitializeDatabase 已在上面跑过，表一定在；异常照常冒出，不吞。
+var llmConfigured = app.Services.GetRequiredService<IModelEndpointSource>()
+    .GetActiveAsync(CancellationToken.None).GetAwaiter().GetResult() is not null;
+
 app.Services.GetRequiredService<ILoggerFactory>()
     .CreateLogger("Startup")
     .LogInformation(
@@ -222,7 +229,7 @@ app.Services.GetRequiredService<ILoggerFactory>()
         builder.Configuration["Storage:DbPath"],
         actionDomains,
         builder.Configuration["Harness:ExecutionControl:MaxIterations"] ?? "默认",
-        !string.IsNullOrWhiteSpace(builder.Configuration["Provider:ApiKey"]));
+        llmConfigured);
 
 app.Run();
 
