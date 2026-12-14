@@ -151,11 +151,28 @@ Dolibarr 在这套系统里的角色是**第一个被接入的真实业务体系
 **仍需注意的边界**：以上真跑是 Live 测试**直接构造 `DolibarrActionSet`** 打真 HTTP，证明的是「动作域对真系统的翻译正确」。宿主装配层面要分清两件事：
 
 - **域清单已经切了，不是假件**：`Appsettings` 的 `Actions:ActionSets = "DolibarrActionSet,OdooHrActionSet"` 非空，所以 `ResolveActionSets` 走多域分支、装的是真 Dolibarr + Odoo 两个域。`Actions:ActionSet = "ErpActionSet"` 这个单域键在多域清单非空时**根本不参与装配**，它是「清空多域清单才生效」的回退项，不是当前装配的证据。启动摘要打印的域清单取自 `IActionSetResolver`（装配结果），不看这个键。
-- **真正没接通的是凭据、写开关和地址**：`Actions:Dolibarr:ApiKey` 为空、`AllowWrites=false`、`BaseUrl` 指向 `127.0.0.1:8090`（本地隧道，隧道关了就不通）。缺这三项时 `ReadDolibarrOptions` 返回 `Unconfigured`，动作 fail-closed 且零 HTTP——所以从前端一句话进 run 直到 Dolibarr 的写主链，现在是被安全拒绝，不是打到了假件。
+- **凭据、写开关和地址原本不在配置里**：`Actions:Dolibarr:ApiKey` 为空、`AllowWrites=false`、`BaseUrl` 指向 `127.0.0.1:8090`（本地隧道，隧道关了就不通）。缺这三项时 `ReadDolibarrOptions` 返回 `Unconfigured`，动作 fail-closed 且零 HTTP——这是安全默认值，不是打到了假件。这三项刻意不放在入库的 json 里（密钥走环境变量或 gitignore 的 `appsettings.Local.json`，代码里已有这条加载）。
 
-换句话说：域这一侧已经真连；宿主侧缺的是「把凭据、写开关、地址指过去」这三件配置，而这三项都不放在 json 里（密钥走环境变量或 `appsettings.Local.json`，后者 gitignore，代码里已有这条加载）。补齐之后运行时主链才算真连。
+这三件配置已在本地 `appsettings.Local.json` 补齐并重启生效，从前端到 Dolibarr 的主链已真连并跑通，证据见 4.4。
 
-### 4.4 已知不一致（写在这里，别当成已解决）
+### 4.4 前端真实入口全链路：已从 SignalR 一句话跑到 Dolibarr 并独立查证
+
+4.2 的 Live 测试是「测试代码直接构造动作域打真 HTTP」，证明的是翻译正确；但用户要的是**从真正的前端入口进 run**。这一节记的是后一条链，走的是和真人一样的路：浏览器同款 SignalR 客户端带 `aw.auth` cookie 连 `/hubs/agent`，`invoke('Send', {text, clientMessageId})`，不碰任何内部 API。
+
+配置侧：`appsettings.Local.json`（gitignore）把 `Actions:Dolibarr:ApiKey` 设为服务器上 admin 的真 key、`AllowWrites=true`、`BaseUrl` 指向本地隧道；后端**重启后**才读到（json 是启动时加载，改了不重启仍是旧值——这次就先踩了这个坑，execute 一路 `not_authenticated`，重启后同一动作变 `succeeded`）。
+
+证据（一次成功的完整 run，run 252）：
+
+1. **入口**：前端 `Send` 进来，落 `agent_runs`，模型 `Qwen/Qwen3-8B`（端点来自数据库激活供应商，不是 json）；
+2. **AI 翻译意图**：模型输出 `propose_action(actionKey=dolibarr.supplier.query, argumentsJson={"supplier_id":1})`。它在 4 次迭代里自己纠了两次空参数，第 3 次填对——这是模型自己在 function-calling 层收敛，底座没有替它补参数；
+3. **五道闸 + 审计**：`action_trace` 同一 `request_id` 六阶段齐全（schema/permission/business_rule/policy/audit/execute），其中 policy=`skip`（Dolibarr 无制度条文引擎，见未决）；
+4. **真执行**：`execute` = `succeeded / dolibarr_read / external_id=1`——真 HTTP 打到 Dolibarr，拿到对方自己的供应商 ID；
+5. **独立查证**：另开一条 curl 直接读 Dolibarr `thirdparties/1`，返回 `id=1, name=AW Live Supplier`，证明这个 ID 不是我们编的；
+6. **不重复**：同一 `request_id` 在 `action_trace` 6 行、`action_results` 1 行、`action_idempotency` 1 行，`execute` 阶段恰好 1 条——一次请求一次副作用。
+
+**必须如实说的不稳定**：Qwen3-8B 的 function-calling 不可靠。同一条链，两次自然语言提问（「查编号 1 的供应商」）模型都把能力名 `dolibarr.supplier.query` 当成可直接调用的函数去喊，日志是 `Function 'dolibarr.supplier.query' not found` / `tools=0`，然后凭常识编「资料中未找到」。只有把提示写到「调用 propose_action、actionKey 填 X、argumentsJson 填 Y」才稳定翻对；历史 run 248 也曾自然翻对过一次。这说明**链路是真的、但意图翻译的稳定性取决于模型**，换更强的模型或改提示策略是模型层的取舍，不是底座闸门的漏洞——底座该拒的（喊一个清单外的函数名）确实拒了，没放行。这一点在六句成功标准里不算「已解决」。
+
+### 4.5 已知不一致（写在这里，别当成已解决）
 
 按「文档与代码冲突时先信代码」的原则，逐条列出，不隐瞒：
 
@@ -169,6 +186,7 @@ Dolibarr 在这套系统里的角色是**第一个被接入的真实业务体系
 
 - ~~**真连一次**~~：已完成（见 4.2），写链真跑通并按 `ref` 独立查证。
 - **负控**：假 key 401、错误行号被我们适配器前置拦截、变异杀死判据均已验（见 4.2）。仍待补：草稿单要求校验被拒的**真系统**用例、超时只查证不重放的真系统用例（目前后者只有替身回放）。
-- **运行时主链切换**：把宿主默认 `ActionSet` 从 `ErpActionSet` 切到 `DolibarrActionSet`、对齐 key 与写开关，让「前端一句话 → Dolibarr」整条链走真系统。域已真连，主链未切——这是当前唯一的闭环缺口。
+- ~~**运行时主链切换**~~：已完成（见 4.4），本地 `appsettings.Local.json` 补齐凭据/写开关/地址并重启后，前端 SignalR 一句话已真连 Dolibarr 并独立查证。注意这是**本地 gitignore 配置**上的闭环；入库的 `appsettings.json` 仍是安全默认值（空 key、`AllowWrites=false`），换一台机器要重新填这三项。
+- **AI 意图翻译的稳定性**：Qwen3-8B 会用能力名当函数名去喊、或凭常识编答案（见 4.4）。这不是底座闸门漏洞（越界的调用被拒了），但「自然语言一句话稳定落地」目前依赖模型能力或强提示。换模型 / 改提示策略是模型层取舍，未定。
 - **制度依据缺口**：Dolibarr 没有制度条文引擎，Policy 闸拿不到「来自他们制度」的证据。这一层不会因接了 Dolibarr 补上，只能留 gap 或升级人工。
 - **跨系统未开始**：Odoo 人事目前只装了 HR 核心（组织主数据），没有费用模块和状态机。「必须跨两个系统的动作」还没选、没映射、没验。
