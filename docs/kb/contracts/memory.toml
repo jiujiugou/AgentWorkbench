@@ -46,6 +46,23 @@ strength = "实测探针：一轮 run 结束时工具调用与结果都已在历
 mutation = "让 provider 只存 RequestMessages 不存 ResponseMessages → 探针读不到工具结果，红"
 
 [[contract]]
+id = "MEM-COMPACT-001"
+section = "3.2"
+document = "docs/core/状态与记忆.md"
+statement = "读路径压缩只折叠模型视图、不回写账本；关闭时纯透传，开启时视图变小且会话互不串"
+impl_path = "src/Implementations/AgentWorkbench.Memory.Persistence/ChatHistory/CompactingChatMessageStore.cs"
+impl_symbols = ["CompactingChatMessageStore", "LoadAsync", "AppendAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/CompactingChatMessageStoreTests.cs"
+cases = ["关闭压缩时读路径纯透传", "压缩触发时模型视图变小", "压缩触发时账本仍是完整原文", "写路径原样透传_工具调用结果不丢", "不同会话的视图互不串_账本各自完整"]
+strength = "假 store + 真实框架 SlidingWindow 策略：只证明装饰器读写分离与按 sessionId 取数；不代表整条 run 装配已验"
+mutation = "AppendAsync 也过 reducer → 账本完整两条红；删掉 LoadAsync 的 reducer 分支 → 视图变小一条红"
+[[contract.evidence]]
+kind = "gap"
+reason = "开启压缩后的整条 run 与压缩视图里的工具调用/结果配对没留判据（仅早期临时探针看过）；模型实际看到的压缩视图没有投影事件落账，只能拿账本 + 当时策略重算，与 CONTEXT-SNAPSHOT-001 同根"
+
+[[contract]]
 id = "MEM-GATE-001"
 section = "4.1"
 document = "docs/core/状态与记忆.md"

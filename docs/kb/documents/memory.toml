@@ -53,6 +53,14 @@ symbols = [
 ]
 [[documents.evidence]]
 type = "source"
+path = "src/Implementations/AgentWorkbench.Memory.Persistence/ChatHistory/CompactingChatMessageStore.cs"
+symbols = ["CompactingChatMessageStore", "LoadAsync", "AppendAsync"]
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Memory.Persistence/ChatHistory/ContextCompactionOptions.cs"
+symbols = ["SectionName", "Enabled", "TurnsExceed", "MinimumPreservedTurns"]
+[[documents.evidence]]
+type = "source"
 path = "src/Implementations/AgentWorkbench.Memory.Persistence/SqliteSessionStore.cs"
 symbols = ["SqliteSessionStore"]
 [[documents.evidence]]
@@ -65,6 +73,9 @@ path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/HistoryDivergence
 [[documents.evidence]]
 type = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Session/SessionRunGateTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/CompactingChatMessageStoreTests.cs"
 
 # ── 配置口径：读 appsettings 对账，不在文档里抄一份
 [[documents.fact]]
@@ -145,6 +156,35 @@ path = "src/Implementations/AgentWorkbench.Memory.Persistence/AgentWorkbench.Mem
 package = "Microsoft.Extensions.AI"
 expect = "10.10.0"
 
+[[documents.fact]]
+claim = "落库模块直接引用 MAF（读路径压缩策略所需）"
+check = "csproj"
+path = "src/Implementations/AgentWorkbench.Memory.Persistence/AgentWorkbench.Memory.Persistence.csproj"
+package = "Microsoft.Agents.AI"
+expect = "1.23.0"
+
+# ── 读路径压缩：值读 appsettings 对账
+[[documents.fact]]
+claim = "对话历史读路径压缩默认关闭"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Harness:Context:Compaction:Enabled"
+expect = false
+
+[[documents.fact]]
+claim = "读路径压缩按轮数触发"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Harness:Context:Compaction:TurnsExceed"
+expect = 12
+
+[[documents.fact]]
+claim = "读路径压缩至少保留的轮数"
+check = "json"
+path = "src/Host/AgentWorkbench.Webapi/appsettings.json"
+json_path = "Harness:Context:Compaction:MinimumPreservedTurns"
+expect = 6
+
 # ── 测试规模：数 [Fact]/[Theory]，防止测试被删了文档还留着
 [[documents.fact]]
 claim = "两个历史源分离 4 个测试方法"
@@ -174,5 +214,11 @@ expect = 6
 claim = "记忆作用域 5 个测试方法"
 check = "test-count"
 path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Session/MemoryScopeAccessorTests.cs"
+expect = 5
+
+[[documents.fact]]
+claim = "读路径压缩判据 5 个测试方法"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Core/Memory/Persistence/CompactingChatMessageStoreTests.cs"
 expect = 5
 
