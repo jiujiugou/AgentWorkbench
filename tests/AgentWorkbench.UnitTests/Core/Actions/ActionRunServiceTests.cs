@@ -76,6 +76,37 @@ public sealed class ActionRunServiceTests
     }
 
     /// <summary>
+    /// 非法转移：checkpoint 存在、但状态不是「待批」（这里是执行中崩溃残留）时，
+    /// 审批口必须当作没有待办——返回 null、执行体零调用、不动那条 checkpoint。
+    /// </summary>
+    /// <remarks>
+    /// 为什么不用「批完再批一次」来测：那一条在 <c>checkpoint is null</c> 就返回了，
+    /// 删掉状态检查也不会红（恒真）。必须是「有 checkpoint、状态不对」才命中那行判断。
+    /// 这正是崩溃恢复留下的形态：执行中记了 checkpoint、进程死了，
+    /// 若有人拿这个 request_id 来审批，绝不能把执行重放一遍。
+    /// </remarks>
+    // 负控：把 LoadPendingAsync 里 `state == PendingApproval` 的检查去掉 →
+    //      请求被当成待办解码、批后复查通过、执行体被调用一次 → 本条红。
+    [Fact]
+    public async Task 非待批状态的checkpoint不能被审批执行()
+    {
+        var (service, _, store, set) = Create();
+        var request = Request();
+        await store.SuspendAsync(
+            request.RequestId,
+            ActionRunStates.Executing,
+            PendingRequestCodec.Encode(request),
+            default);
+
+        var approved = await service.ApproveAsync(request.RequestId, "王工", default);
+
+        Assert.Null(approved);
+        Assert.Equal(0, set.ExecutorCalls);
+        Assert.Equal(0, store.ResumeCount); // 没把别人的 checkpoint 当待办取走
+        Assert.Single(await store.ListCheckpointsAsync(ActionRunStates.Executing, default));
+    }
+
+    /// <summary>
     /// 五道校验里任何一道不给过，执行体一次都不许被调用。
     /// </summary>
     /// <remarks>
