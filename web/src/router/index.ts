@@ -21,6 +21,11 @@ const router = createRouter({
       name: 'action-detail',
       component: () => import('@/views/ActionDetailView.vue'),
     },
+    // 动作层另两块的入口：目录回答「系统被允许做什么」（域声明），
+    // 链追溯回答「一次多步链走到哪、怎么收场」（编排）。都只读，不发起动作。
+    { path: '/catalog', name: 'action-catalog', component: () => import('@/views/ActionCatalogView.vue') },
+    { path: '/flows', name: 'flow-trace', component: () => import('@/views/FlowTraceView.vue') },
+    { path: '/escrow', name: 'escrow', component: () => import('@/views/EscrowView.vue') },
     { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
     {
       path: '/admin',

@@ -61,6 +61,24 @@ export const useAgentStore = defineStore('agent', () => {
   const stops = ref<Record<string, string>>({})
   const loadingConversation = ref(false)
   /**
+   * 最近一次发送的输入凭据。审批后要续跑多步流程，必须复用**同一个** clientMessageId：
+   * 流程请求号按 (会话, clientMessageId, flowId, 步序号) 派生，换新号就是一条新链、从第一步重来。
+   */
+  const lastSend = ref<{ conversationId: string | null; clientMessageId: string } | null>(null)
+  /**
+   * 上一条回答真的触发过 run_action_flow 且停在中途（suspended）时，才给「续跑流程」入口。
+   * 不检测「模型想续跑」这类猜不到的东西，只看工具回话里系统给的事实。
+   */
+  const canResume = computed(() => {
+    if (!lastSend.value || generating.value) return false
+    if (lastSend.value.conversationId && lastSend.value.conversationId !== conversationId.value) return false
+    const lastAssistant = [...messages.value].reverse().find((m) => m.role === 'assistant')
+    if (!lastAssistant) return false
+    const steps = toolSteps.value[lastAssistant.id] ?? []
+    const flow = [...steps].reverse().find((s) => s.name === 'run_action_flow')
+    return !!flow && (flow.resultPreview ?? '').includes('"state":"suspended"')
+  })
+  /**
    * 新建对话弹窗带过来的第一句。**只在这里过一手，不在弹窗里直接发**：
    * 发送要落在 ChatView（它管滚动、自动增高、generating 态），弹窗只管收集意图。
    * ChatView 读走之后必须清空——不清的话，从别的页面回到对话页会再发一次。
@@ -178,6 +196,7 @@ export const useAgentStore = defineStore('agent', () => {
       return
     }
     conversationId.value = null
+    lastSend.value = null
     messages.value = []
     sources.value = {}
     refusals.value = {}
@@ -208,6 +227,7 @@ export const useAgentStore = defineStore('agent', () => {
     if (conversationId.value) {
       const id = conversationId.value
       conversationId.value = null
+      lastSend.value = null
       messages.value = []
       sources.value = {}
       refusals.value = {}
@@ -329,6 +349,10 @@ export const useAgentStore = defineStore('agent', () => {
       if (p?.conversationId) {
         conversationId.value = p.conversationId
         persistConversationId(p.conversationId)
+        // 新会话的首条消息发送时 conversationId 还是 null，服务端随后才落号；
+        // 续跑要用同一个会话号派生请求号，所以把这次输入的凭据补上会话号。
+        if (lastSend.value && lastSend.value.conversationId === null)
+          lastSend.value = { ...lastSend.value, conversationId: p.conversationId }
         void refreshConversations()
       }
     })
@@ -466,10 +490,7 @@ export const useAgentStore = defineStore('agent', () => {
    * 用户以为选的是通道，实际只选了措辞。开关已删，语言里说什么由系统判断。
    * 接收侧（connect 里的全部 ReceiveXxx）一行不改。
    */
-  async function dispatch(text: string): Promise<void> {
-    const content = text.trim()
-    if (!content || generating.value) return
-
+  async function deliver(content: string, clientMessageId: string): Promise<void> {
     await connect()
     messages.value.push({ id: crypto.randomUUID(), role: 'user', content })
     generating.value = true
@@ -478,13 +499,7 @@ export const useAgentStore = defineStore('agent', () => {
       await connection.value!.invoke('Send', {
         conversationId: conversationId.value,
         text: content,
-        // 历史不随请求传：由服务端 ChatHistoryProvider 从会话存储恢复。
-        // 本次输入的唯一标识：每次点击发送生成新值，后端用它派生动作请求号。
-        // 当前没有自动重发；若引入断线补发，复用同一次输入的这个值只是必要条件之一——
-        // 服务端还必须先有输入级去重（action_idempotency 只护动作、不护整段 run），
-        // 且要把 clientMessageId 带进终态事件，否则界面无法确认哪次输入已送达。
-        // 缺失时后端直接拒绝（client_message_id_required）。
-        clientMessageId: crypto.randomUUID(),
+        clientMessageId,
       })
     } catch (e) {
       generating.value = false
@@ -496,7 +511,35 @@ export const useAgentStore = defineStore('agent', () => {
     }
   }
 
+  async function dispatch(text: string): Promise<void> {
+    const content = text.trim()
+    if (!content || generating.value) return
+
+    // 本次输入的唯一标识：每次点击发送生成新值，后端用它派生动作请求号。
+    // 当前没有自动重发；若引入断线补发，复用同一次输入的这个值只是必要条件之一——
+    // 服务端还必须先有输入级去重（action_idempotency 只护动作、不护整段 run），
+    // 且要把 clientMessageId 带进终态事件，否则界面无法确认哪次输入已送达。
+    // 缺失时后端直接拒绝（client_message_id_required）。
+    const clientMessageId = crypto.randomUUID()
+    lastSend.value = { conversationId: conversationId.value, clientMessageId }
+    await deliver(content, clientMessageId)
+  }
+
   const send = (text: string) => dispatch(text)
+
+  /**
+   * 续跑停在审批处的多步流程：用**同一个 conversationId + clientMessageId** 重发，
+   * 已成功的步骤由动作闸幂等回放、只推进未完成的下一步。
+   * 不自动触发：必须由人在审批完成后点一下，避免无人点头时链路自己往下走。
+   */
+  async function resumeLast(): Promise<void> {
+    if (!canResume.value || !lastSend.value) return
+    await deliver(
+      '（续跑）审批已完成，请再次调用 run_action_flow，用同一条流程从断点续跑；' +
+        '已完成步骤会幂等回放，不要换流程也不要新造请求。',
+      lastSend.value.clientMessageId,
+    )
+  }
 
   /** 停止走 Hub 的 Stop；Python 侧那条 POST /api/runs/cancel 在 C# 后端不存在。 */
   async function stop(): Promise<void> {
@@ -541,6 +584,8 @@ export const useAgentStore = defineStore('agent', () => {
     conversationId,
     connect,
     send,
+    canResume,
+    resumeLast,
     stop,
     // 会话
     conversations,

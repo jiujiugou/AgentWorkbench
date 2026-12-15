@@ -52,6 +52,13 @@ public interface IFlowAuditStore
 
     ValueTask<FlowAuditRecord?> LoadAsync(string flowId, CancellationToken ct);
 
+    /// <summary>
+    /// 列出全部链，按写入时间倒序。给链目录页当入口——
+    /// 没有它，查一条链必须先知道 flowId，等于没有入口。
+    /// <b>只读索引，不参与执行</b>：编排与收场都不读这里决定下一步。
+    /// </summary>
+    ValueTask<IReadOnlyList<FlowAuditRecord>> ListAsync(CancellationToken ct);
+
     /// <summary>按任一动作请求号反查它属于哪条链、是第几步。</summary>
     ValueTask<FlowAuditRecord?> FindByRequestIdAsync(string requestId, CancellationToken ct);
 

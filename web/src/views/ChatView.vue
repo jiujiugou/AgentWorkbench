@@ -200,16 +200,26 @@ onMounted(() => {
             <el-button v-if="agent.generating" round type="danger" plain :icon="VideoPause" @click="handleStop">
               停止
             </el-button>
-            <el-button
-              v-else
-              round
-              type="primary"
-              :icon="Promotion"
-              :disabled="!input.trim()"
-              @click="handleSend()"
-            >
-              发送
-            </el-button>
+            <template v-else>
+              <el-button
+                v-if="agent.canResume"
+                round
+                type="warning"
+                plain
+                @click="agent.resumeLast()"
+              >
+                续跑流程
+              </el-button>
+              <el-button
+                round
+                type="primary"
+                :icon="Promotion"
+                :disabled="!input.trim()"
+                @click="handleSend()"
+              >
+                发送
+              </el-button>
+            </template>
           </div>
         </div>
       </div>

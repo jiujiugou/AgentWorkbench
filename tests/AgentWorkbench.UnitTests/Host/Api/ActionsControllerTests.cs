@@ -216,4 +216,49 @@ public sealed class ActionsControllerTests
         Assert.Contains("\"sideEffecting\":true", json);
         Assert.Contains("ErpActionSet", json);
     }
+
+    // ── 链目录 ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// 链目录里的步数必须是真实步骤数。列表查询只取头部、Steps 是空的，
+    /// 直接取 Steps.Count 会让每条链都显示 0 步——前端目录页于是看不到步骤。
+    /// 负控：把 LoadAsync 去掉、改回 r.Steps.Count，本条断言 stepCount==2 失败。
+    /// </summary>
+    [Fact]
+    public async Task Flows_步数取链详情而不是列表里的空步骤()
+    {
+        var audit = new Mock<IFlowAuditStore>();
+        audit.Setup(a => a.ListAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<FlowAuditRecord>)
+            [
+                new FlowAuditRecord(
+                    "hr.department.provision", "flow_completed",
+                    Array.Empty<FlowAuditStep>(), null, "2026-12-15T00:00:00Z"),
+            ]);
+        audit.Setup(a => a.LoadAsync("hr.department.provision", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FlowAuditRecord(
+                "hr.department.provision", "flow_completed",
+                [
+                    new FlowAuditStep(0, "odoo.hr.department.create", "r-0", ActionStatuses.Succeeded, "14", "{}"),
+                    new FlowAuditStep(1, "dolibarr.supplierorder.create", "r-1", ActionStatuses.Succeeded, "3", "{}"),
+                ],
+                null, "2026-12-15T00:00:00Z"));
+
+        var controller = new ActionsController(
+            new Mock<IActionRunAdmin>().Object,
+            new Mock<IActionRunStore>().Object,
+            new Mock<IActionSubjectProvider>().Object,
+            new Mock<IActionHistoryQuery>().Object,
+            new SingleActionSetResolver(new Mock<IActionSet>().Object),
+            new Mock<IEscrowExit>().Object,
+            audit.Object);
+
+        var result = await controller.Flows(CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
+        var row = doc.RootElement[0];
+        Assert.Equal("hr.department.provision", row.GetProperty("flowId").GetString());
+        Assert.Equal(2, row.GetProperty("stepCount").GetInt32());
+    }
 }

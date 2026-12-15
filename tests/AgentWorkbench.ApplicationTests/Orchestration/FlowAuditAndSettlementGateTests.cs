@@ -264,6 +264,36 @@ public sealed class FlowAuditAndSettlementGateTests
         Assert.Equal(2, result.Settled.Completed.Count);
     }
 
+    /// <summary>
+    /// 停在等审批的链发起收场，结论是 wait_approval（外部零调用、无需补偿）：
+    /// 这不是收场决定，不能写进只认第一次的 SettlementDecision——批准后链会续跑并完成，
+    /// 写进去会让页面一直显示「收场决定 wait_approval」。
+    /// 负控：去掉 Gate 里对 WaitApproval 的跳过，断言 SettlementDecision 为 null 失败。
+    /// </summary>
+    [Fact]
+    public async Task P01_10_等审批不是收场决定_不写入链级记录()
+    {
+        var audit = new InMemoryFlowAuditStore();
+        var submitter = new CapturingSubmitter();
+        var gate = BuildGateWith(audit, submitter, authorizer: (_, _) => true,
+            state: FlowStates.Suspended,
+            steps:
+            [
+                new FlowAuditStep(0, "hr.dept.create", "chain-0", ActionStatuses.Succeeded, "42",
+                    """{"name":"研发"}"""),
+                new FlowAuditStep(1, "buy.order.create", "chain-1", ActionStatuses.Pending, null,
+                    """{"ref":"PO-1"}"""),
+            ]);
+
+        var result = await gate.SettleAsync(FlowId, "owner", kind => $"settle-{kind}", default);
+
+        Assert.Null(result.RejectionCode);
+        Assert.Equal(SettlementDecisions.WaitApproval, result.Settled!.Decision);
+        Assert.Empty(submitter.Submissions);
+        var recorded = await audit.LoadAsync(FlowId, default);
+        Assert.Null(recorded!.SettlementDecision);
+    }
+
     private static FlowSettlementGate BuildGateWith(
         InMemoryFlowAuditStore audit,
         IActionRunSubmitter submitter,

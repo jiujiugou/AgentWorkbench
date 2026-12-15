@@ -61,7 +61,11 @@ public sealed class FlowSettlementGate(
 
         // 收场决定落进链级记录（P03）：同号重复发起只有第一次写得进去。
         // 这份标记是审计事实，不是执行判据——幂等仍由动作闸的 requestId 负责。
-        await audit.RecordSettlementAsync(flowId, settled.Decision, ct);
+        //
+        // wait_approval 不是收场决定：链只是在等审批，批准后还会续跑并可能完成。
+        // 把它写进「只写一次」的决定栏，会锁死之后真正收场时该写进去的结论。
+        if (!string.Equals(settled.Decision, SettlementDecisions.WaitApproval, StringComparison.Ordinal))
+            await audit.RecordSettlementAsync(flowId, settled.Decision, ct);
 
         return new FlowSettlementGateResult(settled, null);
     }

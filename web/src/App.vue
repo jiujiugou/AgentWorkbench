@@ -4,12 +4,15 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   Bell,
   ChatLineSquare,
+  Collection,
+  Connection,
   Menu,
   Plus,
   Setting,
   SwitchButton,
   Tickets,
   UserFilled,
+  WarningFilled,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import ConversationList from '@/components/ConversationList.vue'
@@ -41,6 +44,9 @@ const activeNav = computed(() => {
   if (route.path.startsWith('/approvals')) return '/approvals'
   // /actions 与 /actions/:requestId 都高亮同一项：详情是列表的下钻，不是并列页面。
   if (route.path.startsWith('/actions')) return '/actions'
+  if (route.path.startsWith('/catalog')) return '/catalog'
+  if (route.path.startsWith('/flows')) return '/flows'
+  if (route.path.startsWith('/escrow')) return '/escrow'
   // 剩下的是 /（对话）与已重定向过来的 /chat
   return '/'
 })
@@ -123,6 +129,7 @@ async function signOut(): Promise<void> {
  * 与审批页同样用轮询（Hub 还没有挂起事件），间隔放宽到 15 秒。
  */
 const pendingCount = ref(0)
+const escrowCount = ref(0)
 let pendingTimer: number | undefined
 
 async function refreshPendingCount(): Promise<void> {
@@ -133,10 +140,26 @@ async function refreshPendingCount(): Promise<void> {
   }
 }
 
+/** 托管角标只对 owner 拉：后端端点是 owner-only，非 owner 拉它只会得到一串 403。 */
+async function refreshEscrowCount(): Promise<void> {
+  if (!isAdmin.value) {
+    escrowCount.value = 0
+    return
+  }
+  try {
+    escrowCount.value = (await actionsApi.escrowed()).length
+  } catch {
+    /* 静默：同上 */
+  }
+}
+
 onMounted(() => {
   void refreshPendingCount()
+  void refreshEscrowCount()
   pendingTimer = window.setInterval(() => {
-    if (document.visibilityState === 'visible') void refreshPendingCount()
+    if (document.visibilityState !== 'visible') return
+    void refreshPendingCount()
+    void refreshEscrowCount()
   }, 15_000)
 })
 
@@ -185,6 +208,33 @@ onMounted(() => {
         >
           <el-icon><Tickets /></el-icon>
         </RouterLink>
+        <!-- 动作层三块的另外两块：目录回答「允许做什么」，链追溯回答「多步链走到哪」。
+             托管单独一项且带角标：它是「碰过了但判不出成没成」，不点开会一直悬着。 -->
+        <RouterLink
+          to="/catalog"
+          class="nav-item"
+          :class="{ active: activeNav === '/catalog' }"
+          title="动作目录"
+        >
+          <el-icon><Collection /></el-icon>
+        </RouterLink>
+        <RouterLink
+          to="/flows"
+          class="nav-item"
+          :class="{ active: activeNav === '/flows' }"
+          title="链级追溯"
+        >
+          <el-icon><Connection /></el-icon>
+        </RouterLink>
+        <RouterLink
+          to="/escrow"
+          class="nav-item"
+          :class="{ active: activeNav === '/escrow' }"
+          title="托管待处置"
+        >
+          <el-icon><WarningFilled /></el-icon>
+          <span v-if="escrowCount" class="nav-badge">{{ escrowCount > 99 ? '99+' : escrowCount }}</span>
+        </RouterLink>
         <RouterLink
           v-if="isAdmin"
           to="/admin"
@@ -225,6 +275,12 @@ onMounted(() => {
         <el-icon><Menu /></el-icon>
       </button>
       <span class="mobile-title">AgentWorkbench</span>
+      <RouterLink to="/catalog" class="icon-btn" title="动作目录">
+        <el-icon><Collection /></el-icon>
+      </RouterLink>
+      <RouterLink to="/flows" class="icon-btn" title="链级追溯">
+        <el-icon><Connection /></el-icon>
+      </RouterLink>
       <RouterLink v-if="isAdmin" to="/admin" class="icon-btn" title="管理">
         <el-icon><UserFilled /></el-icon>
       </RouterLink>

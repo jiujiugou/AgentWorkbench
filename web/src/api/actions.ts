@@ -84,8 +84,93 @@ export interface TraceEvent {
   at: string
 }
 
+/**
+ * 动作目录里的一条能力声明。字段与后端 `GET /api/actions/catalog` 一一对应，
+ * 全部来自域在 ActionSpec 里写好的话，前端不拼、不猜、不按 risk 做判断。
+ */
+export interface ActionCatalogSpec {
+  actionKey: string
+  displayName: string
+  description: string
+  primitive: string | null
+  sideEffecting: boolean
+  requiresApproval: boolean
+  riskLevel: string | null
+  version: string
+  recallMode: string
+  queryKey: string | null
+  beforeImageQueryKey: string | null
+  beforeImageAbsent: boolean
+  hasPolicyBasis: boolean
+}
+
+/** 一个动作域：名字 + 它声明的全部能力。 */
+export interface ActionCatalogSet {
+  name: string
+  specs: ActionCatalogSpec[]
+}
+
+/** 一条链级索引：只给入口与终态，步骤详情走 flow()。 */
+export interface FlowSummary {
+  flowId: string
+  state: string
+  settlementDecision: string | null
+  at: string
+  stepCount: number
+}
+
+/** 链详情。步骤里的 requestId 可下钻到动作详情看五道闸门。 */
+export interface FlowDetail extends FlowSummary {
+  steps: Array<{
+    index: number
+    actionKey: string
+    requestId: string
+    status: string
+    externalId: string | null
+  }>
+}
+
+/** 一条待处置托管：已经碰过对方系统、但成没成判不出的那批。 */
+export interface EscrowedAction {
+  requestId: string
+  actionKey: string
+  displayName: string
+  subject: string
+  code: string
+  externalId: string | null
+  recallMode: string
+  actionSet: string
+  arguments: unknown
+  at: string
+  /** 允许的结束动作，由底座规则给出，前端不自己判断撤不撤得回。 */
+  outcomes: string[]
+}
+
 export const actionsApi = {
   pending: () => fetch('/api/actions/pending').then((r) => handle<PendingAction[]>(r)),
+
+  /** 动作目录：本次装配了哪些域、每个域声明了哪些能力。只读。 */
+  catalog: () => fetch('/api/actions/catalog').then((r) => handle<ActionCatalogSet[]>(r)),
+
+  /** 链目录与链详情。只读索引，不作为任何执行判据。 */
+  flows: () => fetch('/api/actions/flows').then((r) => handle<FlowSummary[]>(r)),
+  flow: (flowId: string) =>
+    fetch(`/api/actions/flows/${encodeURIComponent(flowId)}`).then((r) => handle<FlowDetail>(r)),
+  /** 发起收场：补偿仍走五道闸，可能挂起等审批。 */
+  settleFlow: (flowId: string) =>
+    fetch(`/api/actions/flows/${encodeURIComponent(flowId)}/settle`, { method: 'POST' }).then((r) =>
+      handle<{ flowId: string; decision: string; reason: string; compensationRequestId: string | null }>(r),
+    ),
+
+  /** 托管待处置列表。与 pending 的区别：这边已经碰过对方系统。 */
+  escrowed: () => fetch('/api/actions/escrowed').then((r) => handle<EscrowedAction[]>(r)),
+  /** 结束一条托管：三个动作由后端 outcomes 给出，不在这里复制一份。 */
+  closeEscrow: (requestId: string, outcome: string, reason: string) =>
+    fetch(`/api/actions/${encodeURIComponent(requestId)}/escrow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ outcome, reason }),
+    }).then((r) => handle<ActionResultDto>(r)),
 
   /** 最近的动作摘要，按提交时间倒序。只读，不启动任何东西。 */
   list: (limit = 50) =>

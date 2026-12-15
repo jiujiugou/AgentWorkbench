@@ -112,14 +112,22 @@ public sealed class ActionsController : ControllerBase
     {
         if (_flowAudit is null) return Ok(Array.Empty<object>());
         var records = await _flowAudit.ListAsync(cancellationToken);
-        return Ok(records.Select(r => new
+        var rows = new List<object>();
+        foreach (var r in records)
         {
-            flowId = r.FlowId,
-            state = r.State,
-            settlementDecision = r.SettlementDecision,
-            at = r.At,
-            stepCount = r.Steps.Count,
-        }));
+            // 列表查询只取头部、不带步骤（避免把每条链的步骤全查出来），
+            // 但目录要显示步数：逐条取详情数真实步骤，不能拿空 Steps 的长度冒充 0。
+            var detail = await _flowAudit.LoadAsync(r.FlowId, cancellationToken);
+            rows.Add(new
+            {
+                flowId = r.FlowId,
+                state = r.State,
+                settlementDecision = r.SettlementDecision,
+                at = r.At,
+                stepCount = (detail ?? r).Steps.Count,
+            });
+        }
+        return Ok(rows);
     }
 
     /// <summary>按 request_id 查终态；仍在待审时返回 202，不存在返回 404。</summary>

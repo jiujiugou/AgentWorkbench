@@ -23,6 +23,10 @@ public sealed class InMemoryFlowAuditStore : IFlowAuditStore
     public ValueTask<FlowAuditRecord?> LoadAsync(string flowId, CancellationToken ct)
         => ValueTask.FromResult(_byFlow.TryGetValue(flowId, out var r) ? r : null);
 
+    public ValueTask<IReadOnlyList<FlowAuditRecord>> ListAsync(CancellationToken ct)
+        => ValueTask.FromResult<IReadOnlyList<FlowAuditRecord>>(
+            _byFlow.Values.OrderByDescending(r => r.At, StringComparer.Ordinal).ToArray());
+
     public ValueTask<FlowAuditRecord?> FindByRequestIdAsync(string requestId, CancellationToken ct)
         => ValueTask.FromResult(_byFlow.Values.FirstOrDefault(
             r => r.Steps.Any(s => string.Equals(s.RequestId, requestId, StringComparison.Ordinal))));

@@ -98,6 +98,20 @@ public sealed class SqliteFlowAuditStore : IFlowAuditStore
         return ToRecord(head, steps);
     }
 
+    public async ValueTask<IReadOnlyList<FlowAuditRecord>> ListAsync(CancellationToken ct)
+    {
+        await using var db = await _db.CreateDbContextAsync(ct);
+
+        // 列表只取头部、按写入时间倒序；步骤留给详情接口按需读。
+        // 这里若把每一步都查出来，链一多就是 N+1——目录页要的是「有哪几条链」，不是展开每条。
+        var heads = await db.Flows.AsNoTracking()
+            .OrderByDescending(x => x.At)
+            .ToListAsync(ct);
+
+        return heads.Select(h => new FlowAuditRecord(
+            h.FlowId, h.State, Array.Empty<FlowAuditStep>(), h.SettlementDecision, h.At)).ToArray();
+    }
+
     public async ValueTask<FlowAuditRecord?> FindByRequestIdAsync(string requestId, CancellationToken ct)
     {
         await using var db = await _db.CreateDbContextAsync(ct);
