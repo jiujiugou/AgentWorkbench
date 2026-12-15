@@ -115,7 +115,7 @@ mutation = "把收场分支改成「非成功就补偿」→ 第一步还在等�
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowAuditAndSettlementGateTests.cs"
-cases = ["P01_1_无权限主体发起收场时拒绝且零动作提交", "P01_2_有权限主体发起收场时抵消作为独立动作提交", "P01_3_重复发起同号收场只产生一条补偿动作"]
+cases = ["P01_1_无权限主体发起收场时拒绝且零动作提交", "P01_2_有权限主体发起收场时抵消作为独立动作提交", "P01_3_重复发起同号收场只产生一条补偿动作", "P01_10_等审批不是收场决定_不写入链级记录"]
 strength = "入口级：从链级审计只读重建一份流程现场，注入 authorizer 决定谁能发起；拒绝臂断言动作提交面零调用，允许臂断言抵消作为独立动作提交并挂起等审批，重复臂用稳定请求号模拟幂等"
 mutation = "把 Gate 的 authorizer 改成恒 true → P01_1 红（2026-12-09 变异实测）；去掉 requestIdFor 的稳定性 → P01_3 红"
 [[contract.evidence]]
@@ -143,7 +143,7 @@ strength = "真 SQLite 临时库 + 新实例读回（模拟重启）：写入后
 mutation = "把 StepRow 从可变类改回 record StepRow(int …) → P03_2/P03_3/P03_5/P03_6 四条抛 InvalidOperationException（SQLite INTEGER 是 long，位置构造器要求精确类型），即线上那次 500 的原文（2026-12-10 实测）；把终态 upsert 改回 INSERT OR IGNORE → 只有 P03_3 红（2026-12-10 实测）；去掉步骤的 ON CONFLICT DO UPDATE → P03_3 红"
 [[contract.evidence]]
 kind = "gap"
-reason = "存储层判据已补齐并实测能红（见上一条），但登记在册、仍缺的三件不在这里自欺：①收场决定按「第一次」落，第一次若基于过期状态（链还停在 suspended 时点了收场）就先写进 wait_approval，之后真收场成 compensate 也改不掉，实测记录停在 wait_approval；②链级步骤不存终态码，收场结论里的原因于是只剩一对空括号；③收场请求号是 settle::<flow>::<kind> 这种拼接串，没走 ActionRequestId.Derive"
+reason = "存储层判据已补齐并实测能红（见上一条），但登记在册、仍缺的三件不在这里自欺：①收场决定不按 run 隔离：链停在 suspended 时点收场不再写入 wait_approval（Gate 已跳过，P01_10 验），但一旦某个 run 真收场写入过决定，同一 flow_id 的后续 run 结束也不会把它清掉；②链级步骤不存终态码，收场结论里的原因于是只剩一对空括号；③收场请求号是 settle::<flow>::<kind> 这种拼接串，没走 ActionRequestId.Derive"
 
 [[contract]]
 id = "ORCH-UNKNOWN-001"
