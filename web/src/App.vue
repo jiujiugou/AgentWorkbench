@@ -367,6 +367,10 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 68px 1fr;
   background: var(--aw-doc-page);
+  /* 壳固定：滚动只允许发生在主区内部。否则自然高度的页面（目录/追溯/审批/
+     托管/详情）会把文档撑高，侧边栏和顶栏跟着一起滚走，滚动到底还会露出
+     与壳背景不一致的边缘。 */
+  overflow: hidden;
 }
 
 /* ---------- 侧边栏 ---------- */
@@ -525,6 +529,11 @@ onMounted(() => {
 .main-body {
   height: 100%;
   min-height: 0;
+  /* 目录/追溯/审批/托管/详情这些页面是自然高度的内容流。让它们在主区内部
+     滚动，而不是撑开整个文档——后者会把侧边栏一起带走，也是"下滑错位"的来源。
+     overscroll 不向外传导，滚到底不会带动浏览器窗口。 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .main-body.chat {
@@ -534,6 +543,8 @@ onMounted(() => {
   grid-template-columns: 268px minmax(0, 1fr);
   height: 100%;
   min-height: 0;
+  /* 对话页有自己的消息滚动区（.chat-scroll）。这里再开一层会出现双滚动条。 */
+  overflow: hidden;
 }
 
 .conv-panel {
