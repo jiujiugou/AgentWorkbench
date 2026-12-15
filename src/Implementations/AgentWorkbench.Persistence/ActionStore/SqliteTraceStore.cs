@@ -54,6 +54,8 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
                 Approver = trace.Approver,
                 Result = trace.Result,
                 ExternalId = trace.ExternalId,
+                Subject = trace.Subject,
+                SpecVersion = trace.SpecVersion,
                 At = trace.At.ToString("o", CultureInfo.InvariantCulture),
                 // 关联键取自作用域：写入端补齐，事件本身不携带。取不到为 NULL。
                 ConversationId = _origin?.ConversationId,
@@ -79,6 +81,7 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
 
         return rows.Select(row => new TraceEvent(
             requestId,
+            row.Subject,
             row.Stage,
             row.Outcome,
             row.Intent,
@@ -86,6 +89,7 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
             row.Approver,
             row.Result,
             row.ExternalId,
+            row.SpecVersion,
             DateTimeOffset.Parse(row.At, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)))
             .ToArray();
     }
@@ -104,10 +108,18 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
 
         await using var db = await _db.CreateDbContextAsync(ct);
 
-        // 先按 (请求号, 动作键) 聚合出提交时刻——这一步在库里做，不拉全表。
+        // 先按 (请求号, 动作键) 聚合出提交时刻与发起人——这一步在库里做，不拉全表。
+        // subject 在同一单的每条轨迹上都来自同一个 ActionRequest.Subject，取 MAX 只为拿到
+        // 组内那个非空值（SQLite 的 MAX 忽略 NULL）；历史行整组没有该列时为 null，不猜、不回填。
         var groups = await db.Traces.AsNoTracking()
             .GroupBy(x => new { x.RequestId, x.Intent })
-            .Select(g => new { g.Key.RequestId, g.Key.Intent, At = g.Min(x => x.At) })
+            .Select(g => new
+            {
+                g.Key.RequestId,
+                g.Key.Intent,
+                At = g.Min(x => x.At),
+                Subject = g.Max(x => x.Subject)
+            })
             .OrderByDescending(x => x.At)
             .Take(take)
             .ToListAsync(ct);
@@ -129,6 +141,7 @@ public sealed class SqliteTraceStore : ITraceSink, IAuditQuery, IActionHistoryQu
             return new ActionSummary(
                 g.RequestId,
                 g.Intent,
+                g.Subject,
                 DateTimeOffset.Parse(g.At, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                 result?.Status,
                 result?.Code,

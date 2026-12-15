@@ -43,7 +43,8 @@ public sealed class ConversationTraceReader : IConversationTraceReader
 
     private const string TraceSql =
         "SELECT request_id AS RequestId, stage AS Stage, outcome AS Outcome, intent AS Intent, " +
-        "arguments AS Arguments, approver AS Approver, result AS Result, external_id AS ExternalId, at AS At " +
+        "arguments AS Arguments, approver AS Approver, result AS Result, external_id AS ExternalId, at AS At, " +
+        "subject AS Subject, spec_version AS SpecVersion " +
         "FROM action_trace WHERE conversation_id = @conversationId AND client_message_id = @clientMessageId " +
         "ORDER BY seq";
 
@@ -147,7 +148,8 @@ public sealed class ConversationTraceReader : IConversationTraceReader
         => new(row.Iteration, row.Kind, row.Tool, row.Arguments, row.Result, row.Error, row.Truncated != 0);
 
     private static ConversationAuditEventView ToEventView(TraceRow row)
-        => new(row.Stage, row.Outcome, row.Intent, row.Arguments, row.Approver, row.Result, row.ExternalId, row.At);
+        => new(row.Stage, row.Outcome, row.Intent, row.Arguments, row.Approver, row.Result, row.ExternalId, row.At,
+            row.Subject, row.SpecVersion);
 
     /// <summary>
     /// 解析结果数据。坏数据不抛：整份视图不该因为一行 JSON 而 500，
@@ -213,6 +215,8 @@ public sealed class ConversationTraceReader : IConversationTraceReader
         public string? Approver { get; set; }
         public string? Result { get; set; }
         public string? ExternalId { get; set; }
+        public string? Subject { get; set; }
+        public string? SpecVersion { get; set; }
         public string At { get; set; } = string.Empty;
     }
 

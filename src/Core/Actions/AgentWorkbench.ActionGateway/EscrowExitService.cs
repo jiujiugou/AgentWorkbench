@@ -66,8 +66,8 @@ public sealed class EscrowExitService : IEscrowExit
 
             // 快照坏了也照样列出来：这一单已经产生过外部副作用，看不见比看得难看危险得多。
             var request = PendingRequestCodec.TryDecode(checkpoint.ProgressBlob);
-            var (recallMode, displayName, actionSet) = request is null
-                ? (RecallModes.Unspecified, (string?)null, "unknown")
+            var (recallMode, displayName, actionSet, _) = request is null
+                ? (RecallModes.Unspecified, (string?)null, "unknown", (string?)null)
                 : await DescribeAsync(request.ActionKey, ct);
 
             rows.Add(new EscrowRecord(
@@ -110,8 +110,8 @@ public sealed class EscrowExitService : IEscrowExit
 
         // 可回收性来自域声明。快照读不出来时按未声明处理——那条规则只放宽「能不能点已收回」，
         // 不放宽任何自动能力，安全侧不受影响。
-        var (recallMode, _, _) = request is null
-            ? (RecallModes.Unspecified, (string?)null, "unknown")
+        var (recallMode, _, _, specVersion) = request is null
+            ? (RecallModes.Unspecified, (string?)null, "unknown", (string?)null)
             : await DescribeAsync(request.ActionKey, ct);
 
         if (!EscrowOutcomes.AllowedFor(recallMode).Contains(outcome, StringComparer.Ordinal))
@@ -136,7 +136,8 @@ public sealed class EscrowExitService : IEscrowExit
             outcome,
             reason,
             approver,
-            result.ExternalId);
+            result.ExternalId,
+            specVersion);
         var written = await _trace.WriteAsync(trace, ct);
         if (!written.Written)
         {
@@ -157,18 +158,18 @@ public sealed class EscrowExitService : IEscrowExit
     private static ActionRequest SyntheticRequest(string requestId, ActionResult result)
         => new(requestId, "unknown", string.Empty, ActionResults.Empty, result.ExternalId);
 
-    private async ValueTask<(string RecallMode, string? DisplayName, string ActionSet)> DescribeAsync(
+    private async ValueTask<(string RecallMode, string? DisplayName, string ActionSet, string? SpecVersion)> DescribeAsync(
         string actionKey, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(actionKey))
-            return (RecallModes.Unspecified, null, "unknown");
+            return (RecallModes.Unspecified, null, "unknown", null);
 
         var set = _resolver.Resolve(actionKey);
         if (set is null)
             // 域没装配（例如换了部署、撤了一个域）：这一单还是托管，但不能假装知道它撤不撤得回来。
-            return (RecallModes.Unspecified, null, "unknown");
+            return (RecallModes.Unspecified, null, "unknown", null);
 
         var spec = await set.Specs.FindAsync(actionKey, ct);
-        return (spec?.RecallMode ?? RecallModes.Unspecified, spec?.DisplayName, set.Name);
+        return (spec?.RecallMode ?? RecallModes.Unspecified, spec?.DisplayName, set.Name, spec?.Version);
     }
 }

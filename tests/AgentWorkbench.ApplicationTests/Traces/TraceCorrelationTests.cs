@@ -94,8 +94,8 @@ public sealed class TraceCorrelationTests
     }
 
     private static TraceEvent Event(string requestId)
-        => new(requestId, AuditStages.Execute, "succeeded", "supplierorder.create",
-            "{\"qty\":1}", null, "ok", "PO-1", DateTimeOffset.UtcNow);
+        => new(requestId, "wang", AuditStages.Execute, "succeeded", "supplierorder.create",
+            "{\"qty\":1}", null, "ok", "PO-1", "1", DateTimeOffset.UtcNow);
 
     [Fact]
     public async Task T1_动作审计落库时带上一次输入的关联键()

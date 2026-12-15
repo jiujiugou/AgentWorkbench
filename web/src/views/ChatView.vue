@@ -202,15 +202,6 @@ onMounted(() => {
             </el-button>
             <template v-else>
               <el-button
-                v-if="agent.canResume"
-                round
-                type="warning"
-                plain
-                @click="agent.resumeLast()"
-              >
-                续跑流程
-              </el-button>
-              <el-button
                 round
                 type="primary"
                 :icon="Promotion"

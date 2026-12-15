@@ -43,6 +43,9 @@ type = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeChatClientTests.cs"
 [[documents.evidence]]
 type = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeServiceTests.cs"
+[[documents.evidence]]
+type = "test"
 path = "tests/AgentWorkbench.UnitTests/Core/Runtime/模型运行时端口.cs"
 
 # ── 测试规模：数 [Fact]/[Theory]，防止测试被删了文档还留着
@@ -77,7 +80,7 @@ path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/DiagnosticsChatClientT
 expect = 8
 
 [[documents.fact]]
-claim = "包装幂等与共享累计判据 4 个方法"
+claim = "包装幂等、用量隔离与共享闸门判据 6 个方法"
 check = "test-count"
 path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeServiceTests.cs"
-expect = 4
+expect = 6

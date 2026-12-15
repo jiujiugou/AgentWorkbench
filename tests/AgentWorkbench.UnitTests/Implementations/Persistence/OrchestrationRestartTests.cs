@@ -1,4 +1,4 @@
-﻿using AgentWorkbench.ActionGateway;
+using AgentWorkbench.ActionGateway;
 using AgentWorkbench.ActionOrchestration;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Persistence.ActionStore;
@@ -106,7 +106,7 @@ public sealed class OrchestrationRestartTests
 
             // 进程 1：跑到 po.submit 挂起。此时草稿与挂起记录都该落了库。
             var (orch1, _) = NewProcess(connections, set);
-            var p1 = await orch1.SubmitAsync(flow, "wang", Id, CancellationToken.None);
+            var p1 = await orch1.SubmitAsync(flow, "wang", "chain-1", Id, CancellationToken.None);
             Assert.Equal(FlowStates.Suspended, p1.State);
             Assert.Equal(ProcurementActionSpecs.SubmitKey, p1.Stopped!.ActionKey);
             var submitId = p1.Stopped.Result.RequestId;
@@ -119,7 +119,7 @@ public sealed class OrchestrationRestartTests
 
             // 进程 3：全新实例，从头提交。草稿/提交靠落库的终态回放，收货首次跑，对账又挂起。
             var (orch3, _) = NewProcess(connections, set);
-            var p3 = await orch3.SubmitAsync(flow, "wang", Id, CancellationToken.None);
+            var p3 = await orch3.SubmitAsync(flow, "wang", "chain-1", Id, CancellationToken.None);
             Assert.Equal(FlowStates.Suspended, p3.State);
             Assert.Equal(ProcurementActionSpecs.ReconcileKey, p3.Stopped!.ActionKey);
             Assert.Equal(1, set.Ledger.OrderCount);         // 采购单只有一张
@@ -129,7 +129,7 @@ public sealed class OrchestrationRestartTests
             var (_, admin4) = NewProcess(connections, set);
             Assert.NotNull(await admin4.ApproveAsync(p3.Stopped.Result.RequestId, "fin@finance", CancellationToken.None));
             var (orch4, _) = NewProcess(connections, set);
-            var final = await orch4.SubmitAsync(flow, "wang", Id, CancellationToken.None);
+            var final = await orch4.SubmitAsync(flow, "wang", "chain-1", Id, CancellationToken.None);
 
             Assert.Equal(FlowStates.Completed, final.State);
             Assert.Equal(4, final.Completed.Count);

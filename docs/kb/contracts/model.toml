@@ -124,9 +124,12 @@ mutation = "把 Interlocked 换成普通自增 → 并发那条红；缺失项�
 id = "MODEL-GATE-001"
 section = "4."
 document = "docs/core/模型接入.md"
-statement = "在途并发闸门应真正限制跨请求的并发调用数；当前装配下闸门是实例级而实例每请求新建，限流不生效"
-impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeChatClient.cs"
-impl_symbols = ["_gate"]
+statement = "在途并发闸门必须跨装饰实例共享，真正限制同进程内同时进行的模型请求数"
+impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.Model/ModelRuntimeService.cs"
+impl_symbols = ["Wrap", "_gate"]
 [[contract.evidence]]
-kind = "gap"
-reason = "闸门是约束层的实例字段，而装配路径每次调用各包一个新实例（AgentHarnessService 里 Wrap 紧跟 GetClient），因此每个请求各自拿满许可、跨请求永不阻塞。单测「并发上限为1时后到的请求排队等待」只证明单实例内有效，不能证明生产装配下生效；未决问题第 1 条"
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeServiceTests.cs"
+cases = ["不同包装的请求仍共用同一个并发闸门"]
+strength = "装配层：同一个 ModelRuntimeService 包装出的两个客户端并发调用，后到的请求在第一个释放前不得进入；证明闸门不再随装饰实例分裂"
+mutation = "把闸门改回每个 ModelRuntimeChatClient 各建一个 → 两个包装同时进入，maxActive 变成 2，本条红"

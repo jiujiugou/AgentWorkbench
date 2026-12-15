@@ -7,6 +7,8 @@ watch = [
   "src/Host/AgentWorkbench.Webapi/Identity/**",
   "src/Host/AgentWorkbench.Webapi/Action/ActionSubjectProvider.cs",
   "src/Host/AgentWorkbench.Webapi/Action/InputIdentity.cs",
+  "src/Host/AgentWorkbench.Webapi/Api/AgentHub.cs",
+  "src/Implementations/AgentWorkbench.Persistence/ActionStore/SqliteInputReceiptStore.cs",
   "src/Host/AgentWorkbench.Webapi/Shared/CurrentUser.cs",
   "src/Host/AgentWorkbench.Webapi/Knowledge/KnowledgeEvidenceScope.cs",
   "src/Core/Ports/ActionSubjectProvider.cs",
@@ -18,7 +20,7 @@ symbols = ["CurrentSubject", "Begin", "ConversationId", "ClientMessageId"]
 [[documents.evidence]]
 type = "source"
 path = "src/Host/AgentWorkbench.Webapi/Action/InputIdentity.cs"
-symbols = ["Derive", "IsPresent", "MissingCode"]
+symbols = ["Derive", "IsPresent", "MissingCode", "DuplicateCode", "ReceiptWriteFailedCode"]
 [[documents.evidence]]
 type = "source"
 path = "src/Host/AgentWorkbench.Webapi/Shared/CurrentUser.cs"
@@ -53,6 +55,16 @@ path = "tests/AgentWorkbench.ArchitectureTests/HubAuthorizationTests.cs"
 [[documents.evidence]]
 type = "test"
 path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
+[[documents.evidence]]
+type = "source"
+path = "src/Implementations/AgentWorkbench.Persistence/ActionStore/SqliteInputReceiptStore.cs"
+symbols = ["SqliteInputReceiptStore", "TryAcceptAsync"]
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Host/Api/AgentHubTests.cs"
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteInputReceiptStoreTests.cs"
 
 # ── 测试规模：数 [Fact]/[Theory]，防止测试被删了文档还留着
 [[documents.fact]]
@@ -90,3 +102,9 @@ claim = "写端点授权门禁 1 条"
 check = "test-count"
 path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
 expect = 1
+
+[[documents.fact]]
+claim = "输入回执真 SQLite 判据 2 个方法（占位唯一 + 并发只成一个）"
+check = "test-count"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteInputReceiptStoreTests.cs"
+expect = 2

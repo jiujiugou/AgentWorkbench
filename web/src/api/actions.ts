@@ -57,6 +57,8 @@ export interface ActionResultDto {
 export interface ActionSummary {
   requestId: string
   actionKey: string
+  /** 发起人（谁让做的），来自轨迹 subject；历史行没有此列时为 null。与审批人是两件事。 */
+  subject: string | null
   at: string
   status: string | null
   code: string | null
@@ -65,11 +67,13 @@ export interface ActionSummary {
 
 /**
  * 审计轨迹的一条（`GET /api/actions/{id}/audit`），五字段在这里齐全：
- * 谁（`approver`）/ 何时（`at`）/ 看到什么（`intent` + `arguments`）/
+ * 谁（`subject` 发起人 / `approver` 审批人，两者不同）/ 何时（`at`）/ 看到什么（`intent` + `arguments`）/
  * 依据哪条规则（`stage` + `outcome` + `result`）/ 变成什么（`externalId`）。
  */
 export interface TraceEvent {
   requestId: string
+  /** 发起人（谁让做的），来自宿主确认的主体；历史行可能为 null。不等于审批人。 */
+  subject: string | null
   /** 五道闸门之一（`schema` / `permission` / `business_rule` / `policy` / `audit`）或 `approval` / `execute`。 */
   stage: string
   /** `allow` / `deny` / `written` / `pending` / `succeeded` / `failed` / … */
@@ -110,8 +114,11 @@ export interface ActionCatalogSet {
   specs: ActionCatalogSpec[]
 }
 
-/** 一条链级索引：只给入口与终态，步骤详情走 flow()。 */
+/** 一次流程运行的链级索引：只给入口与终态，步骤详情走 flow()。 */
 export interface FlowSummary {
+  /** 链实例号（一次运行一个）；同一条流程跑两次会有两个不同的 chainId。 */
+  chainId: string
+  /** 流程号（哪种业务），不是运行身份。 */
   flowId: string
   state: string
   settlementDecision: string | null
@@ -152,14 +159,14 @@ export const actionsApi = {
   /** 动作目录：本次装配了哪些域、每个域声明了哪些能力。只读。 */
   catalog: () => fetch('/api/actions/catalog').then((r) => handle<ActionCatalogSet[]>(r)),
 
-  /** 链目录与链详情。只读索引，不作为任何执行判据。 */
+  /** 链目录与链详情（按链实例号）。只读索引，不作为任何执行判据。 */
   flows: () => fetch('/api/actions/flows').then((r) => handle<FlowSummary[]>(r)),
-  flow: (flowId: string) =>
-    fetch(`/api/actions/flows/${encodeURIComponent(flowId)}`).then((r) => handle<FlowDetail>(r)),
-  /** 发起收场：补偿仍走五道闸，可能挂起等审批。 */
-  settleFlow: (flowId: string) =>
-    fetch(`/api/actions/flows/${encodeURIComponent(flowId)}/settle`, { method: 'POST' }).then((r) =>
-      handle<{ flowId: string; decision: string; reason: string; compensationRequestId: string | null }>(r),
+  flow: (chainId: string) =>
+    fetch(`/api/actions/flows/${encodeURIComponent(chainId)}`).then((r) => handle<FlowDetail>(r)),
+  /** 发起收场（只对这一次运行）：补偿仍走五道闸，可能挂起等审批。 */
+  settleFlow: (chainId: string) =>
+    fetch(`/api/actions/flows/${encodeURIComponent(chainId)}/settle`, { method: 'POST' }).then((r) =>
+      handle<{ chainId: string; flowId: string; decision: string; reason: string; compensationRequestId: string | null }>(r),
     ),
 
   /** 托管待处置列表。与 pending 的区别：这边已经碰过对方系统。 */

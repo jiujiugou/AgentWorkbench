@@ -59,6 +59,13 @@ public sealed class ActionTraceRow
     public string? Approver { get; set; }
     public string? Result { get; set; }
     public string? ExternalId { get; set; }
+
+    /// <summary>发起人；来自宿主确认的请求主体。旧历史行没有这一项，为 NULL。</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>判定时所依据的动作规格版本（<c>ActionSpec.Version</c>）。旧历史行为 NULL，不回填。</summary>
+    public string? SpecVersion { get; set; }
+
     public string At { get; set; } = string.Empty;
 
     /// <summary>「哪一次输入」的关联键，写在落库边界；取不到来源端口时为 NULL。</summary>
@@ -67,19 +74,29 @@ public sealed class ActionTraceRow
     public string? ClientMessageId { get; set; }
 }
 
-/// <summary>链级审计的头部：一次跨系统流程一行。</summary>
+/// <summary>链级审计的头部：一次流程运行一行，主键是链实例号；流程号只表示「哪种业务」。</summary>
 public sealed class ActionFlowRow
 {
+    public string ChainId { get; set; } = string.Empty;
     public string FlowId { get; set; } = string.Empty;
     public string State { get; set; } = string.Empty;
     public string? SettlementDecision { get; set; }
     public string At { get; set; } = string.Empty;
+
+    /// <summary>发起这条链的主体；旧行没有来源，为 NULL。</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>发起这次运行的会话号；续跑靠它与输入号重建同一组步骤请求号。</summary>
+    public string? ConversationId { get; set; }
+
+    /// <summary>发起这次运行的输入号；续跑靠它重建同一组步骤请求号。</summary>
+    public string? ClientMessageId { get; set; }
 }
 
-/// <summary>链级审计的一步。主键是 (flow_id, step_index)——续跑时同一步覆盖而不是新增。</summary>
+/// <summary>链级审计的一步。主键是 (chain_id, step_index)——同一次运行的续跑覆盖同一步，另一运行各自一行。</summary>
 public sealed class ActionFlowStepRow
 {
-    public string FlowId { get; set; } = string.Empty;
+    public string ChainId { get; set; } = string.Empty;
     public int StepIndex { get; set; }
     public string ActionKey { get; set; } = string.Empty;
     public string RequestId { get; set; } = string.Empty;

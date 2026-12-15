@@ -25,17 +25,17 @@ public sealed class ProcurementFlowTests
         string Id(int i) => $"flow-a-{i}";
 
         // 两轮：第一轮在 po.submit 挂起；批准后续跑，在 po.reconcile 再挂起；再批准才走完。
-        var round1 = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var round1 = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Suspended, round1.State);
         Assert.Equal(ProcurementActionSpecs.SubmitKey, round1.Stopped!.ActionKey);
         await service.ApproveAsync(round1.Stopped.Result.RequestId, "mgr@purchasing", default);
 
-        var round2 = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var round2 = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Suspended, round2.State);
         Assert.Equal(ProcurementActionSpecs.ReconcileKey, round2.Stopped!.ActionKey);
         await service.ApproveAsync(round2.Stopped.Result.RequestId, "fin@finance", default);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Completed, result.State);
         Assert.Equal(4, result.Completed.Count);
         Assert.Null(result.Stopped);
@@ -59,7 +59,7 @@ public sealed class ProcurementFlowTests
         var flow = FourStepFlow();
 
         // 真动作闸：RequiresApproval 的 po.submit 挂起返回 Pending，编排据此停住后续。
-        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"flow-b-{i}", default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"flow-b-{i}", default);
 
         Assert.Equal(FlowStates.Suspended, result.State);
         Assert.Equal(ProcurementActionSpecs.SubmitKey, result.Stopped!.ActionKey);
@@ -78,14 +78,14 @@ public sealed class ProcurementFlowTests
         var flow = FourStepFlow();
         string Id(int i) => $"flow-c-{i}";
 
-        var first = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var first = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Suspended, first.State);
         var approved = await service.ApproveAsync(first.Stopped!.Result.RequestId, "mgr@purchasing", default);
         Assert.NotNull(approved);
         Assert.Equal(ActionStatuses.Succeeded, approved!.Status);
 
         // 恢复：从头提交，草稿与提交靠幂等回放，收货首次跑，对账又挂起。
-        var resumed = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var resumed = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Suspended, resumed.State);
         Assert.Equal(ProcurementActionSpecs.ReconcileKey, resumed.Stopped!.ActionKey);
         Assert.Equal(1, set.Ledger.OrderCount);         // 采购单没有第二张
@@ -94,7 +94,7 @@ public sealed class ProcurementFlowTests
 
         // 批准对账后恢复，才走到终态。
         await service.ApproveAsync(resumed.Stopped.Result.RequestId, "fin@finance", default);
-        var final = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var final = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Completed, final.State);
         Assert.Equal(1, set.Ledger.ReconcileCallCount);
     }
@@ -113,7 +113,7 @@ public sealed class ProcurementFlowTests
         var flow = FourStepFlow();
         string Id(int i) => $"flow-replay-{i}";
 
-        var first = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var first = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Suspended, first.State);       // 停在 po.submit
 
         var approved = await service.ApproveAsync(first.Stopped!.Result.RequestId, "mgr@purchasing", default);
@@ -122,7 +122,7 @@ public sealed class ProcurementFlowTests
         Assert.False(string.IsNullOrEmpty(poFromExecution));
 
         // 再走一次：草稿与提交都靠回放，编排据此拿到同一个采购单号继续往下。
-        var again = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var again = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
 
         var submitReplay = again.Completed.Single(o => o.ActionKey == ProcurementActionSpecs.SubmitKey);
         Assert.Equal(ActionSuccessCodes.ReplayedFromIdempotency, submitReplay.Result.Code);
@@ -144,11 +144,11 @@ public sealed class ProcurementFlowTests
         var flow = FourStepFlow();
         string Id(int i) => $"flow-data-{i}";
 
-        var first = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var first = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         await service.ApproveAsync(first.Stopped!.Result.RequestId, "mgr@purchasing", default);
 
         // 这一轮：草稿与提交回放，收货首次执行，对账挂起。
-        var second = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var second = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Suspended, second.State);
 
         var submit = second.Completed.Single(o => o.ActionKey == ProcurementActionSpecs.SubmitKey);
@@ -169,7 +169,7 @@ public sealed class ProcurementFlowTests
         var (orchestrator, service, set, trace) = Build();
         var flow = FourStepFlow();
 
-        var first = await orchestrator.SubmitAsync(flow, "wang", i => $"flow-d-{i}", default);
+        var first = await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"flow-d-{i}", default);
         Assert.True(first.Stopped is not null,
             $"期望挂起，实际 state={first.State}，停步={first.Stopped?.ActionKey ?? "无"}，码={first.Stopped?.Result.Code ?? "无"}");
         var submitRequestId = first.Stopped!.Result.RequestId;
@@ -193,9 +193,9 @@ public sealed class ProcurementFlowTests
         var flow = FourStepFlow();
         string Id(int i) => $"flow-role-{i}";
 
-        var r1 = await orchestrator.SubmitAsync(flow, "buyer@purchasing", Id, default);
+        var r1 = await orchestrator.SubmitAsync(flow, "buyer@purchasing", "chain-1", Id, default);
         await service.ApproveAsync(r1.Stopped!.Result.RequestId, "mgr@purchasing", default);
-        var r2 = await orchestrator.SubmitAsync(flow, "buyer@purchasing", Id, default);
+        var r2 = await orchestrator.SubmitAsync(flow, "buyer@purchasing", "chain-1", Id, default);
 
         // 对账要财务角色，采购主体走到这一环被拒。当前编排只有一个 subject 贯穿全程——
         // 这是已知约束：多角色流程要么用双角色主体，要么将来给 FlowStep 加身份来源。
@@ -215,7 +215,7 @@ public sealed class ProcurementFlowTests
             new FlowStep(ProcurementActionSpecs.ReconcileKey, _ => Json("""{"po_no":"PO-X","receipt_no":"RC-X"}""")),
         ]);
 
-        var result = await orchestrator.SubmitAsync(flow, "stranger@unknown", i => $"flow-e-{i}", default);
+        var result = await orchestrator.SubmitAsync(flow, "stranger@unknown", "chain-1", i => $"flow-e-{i}", default);
 
         Assert.Equal(FlowStates.Failed, result.State);
         Assert.Empty(result.Completed);

@@ -15,8 +15,14 @@ public sealed record SchemaDecision(bool Valid, string Reason);
 /// </summary>
 public sealed record RuleDecision(bool Allow, string Reason, IReadOnlyList<EvidenceRef>? Evidence);
 
-/// <summary>证据快照引用。抽象知识层词汇，不含业务语义。</summary>
-public sealed record EvidenceRef(string FragmentId, string FileName, int Ordinal, int? Page);
+/// <summary>
+/// 证据快照引用。抽象知识层词汇，不含业务语义。
+/// <paramref name="DocumentSha256"/> 是来源文档的内容版本（文档入库时的内容哈希）；
+/// 手写引用没有版本时留 null——不补占位符，旧引用本来就没有版本。审计引用串会把它带在文件名后
+/// （<c>文件#序号@hash</c>），回答「这一单当时引的是哪一版制度」。
+/// </summary>
+public sealed record EvidenceRef(
+    string FragmentId, string FileName, int Ordinal, int? Page, string? DocumentSha256 = null);
 
 /// <summary>
 /// 五道校验的 Stage 名，同时是 <see cref="TraceEvent.Stage"/> 的取值。

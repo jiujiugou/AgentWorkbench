@@ -51,10 +51,10 @@ async function refresh(): Promise<void> {
   loading.value = true
   try {
     rows.value = await actionsApi.flows()
-    // 刷新后仍选中刚才那条：收场后要能看到决定变了，而不是被打回列表。
+    // 刷新后仍选中刚才那一次运行（按链实例号）：收场后要能看到决定变了，而不是被打回列表。
     // 初次进来则默认选第一条——列表只有聚合信息，不展开就看不到任何步骤。
-    const keep = detail.value && rows.value.find((r) => r.flowId === detail.value!.flowId)
-    await open(keep ? detail.value!.flowId : (rows.value[0]?.flowId ?? ''))
+    const keep = detail.value && rows.value.find((r) => r.chainId === detail.value!.chainId)
+    await open(keep ? detail.value!.chainId : (rows.value[0]?.chainId ?? ''))
   } catch (e) {
     rows.value = []
     throw e
@@ -63,13 +63,13 @@ async function refresh(): Promise<void> {
   }
 }
 
-async function open(flowId: string): Promise<void> {
-  if (!flowId) {
+async function open(chainId: string): Promise<void> {
+  if (!chainId) {
     detail.value = null
     return
   }
   try {
-    detail.value = await actionsApi.flow(flowId)
+    detail.value = await actionsApi.flow(chainId)
   } catch (e) {
     detail.value = null
     throw e
@@ -80,7 +80,7 @@ async function settle(): Promise<void> {
   if (!detail.value) return
   settling.value = true
   try {
-    const result = await actionsApi.settleFlow(detail.value.flowId)
+    const result = await actionsApi.settleFlow(detail.value.chainId)
     ElMessage.success(`收场决定：${result.decision}`)
     await refresh()
   } catch (e) {
@@ -114,8 +114,11 @@ onMounted(() => {
       <el-button :icon="RefreshRight" :loading="loading" @click="refresh">刷新</el-button>
     </header>
 
-    <el-table v-loading="loading" :data="rows" class="fl-table" row-key="flowId" highlight-current-row @row-click="(r: FlowSummary) => open(r.flowId)">
-      <el-table-column label="流程号" min-width="220">
+    <el-table v-loading="loading" :data="rows" class="fl-table" row-key="chainId" highlight-current-row @row-click="(r: FlowSummary) => open(r.chainId)">
+      <el-table-column label="链实例号" min-width="260">
+        <template #default="{ row }"><code class="fl-flowid">{{ row.chainId }}</code></template>
+      </el-table-column>
+      <el-table-column label="流程号" min-width="200">
         <template #default="{ row }"><code class="fl-flowid">{{ row.flowId }}</code></template>
       </el-table-column>
       <el-table-column label="状态" width="120">
@@ -143,6 +146,8 @@ onMounted(() => {
         <div>
           <h2 class="fl-detail-title">流程明细</h2>
           <code class="fl-flowid">{{ detail.flowId }}</code>
+          <span class="fl-weak"> · </span>
+          <code class="fl-flowid" title="链实例号：这一次运行的身份">{{ detail.chainId }}</code>
         </div>
         <el-button
           v-if="detail.settlementDecision === null"

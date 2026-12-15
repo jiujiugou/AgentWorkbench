@@ -28,20 +28,22 @@ public sealed class FlowSettlementGate(
     public const string FlowNotFound = "settlement_flow_not_found";
 
     /// <summary>
-    /// 发起一次收场。<paramref name="subject"/> 来自宿主登录态，不接受请求体提供的名字。
-    /// <paramref name="requestIdFor"/> 由宿主按 (flowId, 收场类型) 稳定派生；
+    /// 发起一次收场。<paramref name="chainId"/> 是链实例号，不是流程定义号——
+    /// 同一条流程跑第二次是另一条链，收场只作用于这一次运行。
+    /// <paramref name="subject"/> 来自宿主登录态，不接受请求体提供的名字。
+    /// <paramref name="requestIdFor"/> 由宿主按 (chainId, 收场类型) 稳定派生；
     /// 重复发起时动作闸的幂等表保证只产生一条补偿。
     /// </summary>
     public async ValueTask<FlowSettlementGateResult> SettleAsync(
-        string flowId,
+        string chainId,
         string subject,
         Func<string, string> requestIdFor,
         CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrEmpty(flowId);
+        ArgumentException.ThrowIfNullOrEmpty(chainId);
         ArgumentException.ThrowIfNullOrEmpty(subject);
 
-        var record = await audit.LoadAsync(flowId, ct);
+        var record = await audit.LoadAsync(chainId, ct);
         if (record is null)
             return new FlowSettlementGateResult(null, FlowNotFound);
 
@@ -50,7 +52,7 @@ public sealed class FlowSettlementGate(
             return new FlowSettlementGateResult(null, Forbidden);
 
         ActionFlow flow;
-        try { flow = flowFor(subject, flowId); }
+        try { flow = flowFor(subject, record.FlowId); }
         catch (KeyNotFoundException) { return new FlowSettlementGateResult(null, FlowNotFound); }
 
         var reconstruction = Reconstruct(record);
@@ -65,7 +67,7 @@ public sealed class FlowSettlementGate(
         // wait_approval 不是收场决定：链只是在等审批，批准后还会续跑并可能完成。
         // 把它写进「只写一次」的决定栏，会锁死之后真正收场时该写进去的结论。
         if (!string.Equals(settled.Decision, SettlementDecisions.WaitApproval, StringComparison.Ordinal))
-            await audit.RecordSettlementAsync(flowId, settled.Decision, ct);
+            await audit.RecordSettlementAsync(chainId, settled.Decision, ct);
 
         return new FlowSettlementGateResult(settled, null);
     }

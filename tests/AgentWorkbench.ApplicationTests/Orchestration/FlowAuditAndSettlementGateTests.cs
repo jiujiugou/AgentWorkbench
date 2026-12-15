@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using AgentWorkbench.ActionGateway;
 using AgentWorkbench.ActionOrchestration;
 using AgentWorkbench.ActionSettlement;
@@ -22,6 +22,7 @@ namespace AgentWorkbench.ApplicationTests.Orchestration;
 public sealed class FlowAuditAndSettlementGateTests
 {
     private const string FlowId = "hr.department.provision";
+    private const string ChainId = "chain-1";
 
     [Fact]
     public async Task P03_1_编排终态落链级记录且能按请求号反查()
@@ -35,18 +36,21 @@ public sealed class FlowAuditAndSettlementGateTests
             new FlowStep("buy.order.create", _ => Json("""{"ref":"PO-1"}""")),
         ]);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"flow-req-{i}", default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", ChainId, i => $"flow-req-{i}", default);
 
         Assert.Equal(FlowStates.Completed, result.State);
-        var recorded = await audit.LoadAsync(FlowId, default);
+        var recorded = await audit.LoadAsync(ChainId, default);
         Assert.NotNull(recorded);
-        Assert.Equal(2, recorded!.Steps.Count);
+        Assert.Equal(ChainId, recorded!.ChainId);
+        Assert.Equal(FlowId, recorded.FlowId);
+        Assert.Equal(2, recorded.Steps.Count);
         Assert.Equal("flow-req-0", recorded.Steps[0].RequestId);
         Assert.Equal("hr.dept.create", recorded.Steps[0].ActionKey);
 
         var found = await audit.FindByRequestIdAsync("flow-req-1", default);
         Assert.NotNull(found);
-        Assert.Equal(FlowId, found!.FlowId);
+        Assert.Equal(ChainId, found!.ChainId);
+        Assert.Equal(FlowId, found.FlowId);
         Assert.Equal(1, found.Steps[1].Index);
         Assert.Null(await audit.FindByRequestIdAsync("not-a-step", default));
     }
@@ -56,7 +60,7 @@ public sealed class FlowAuditAndSettlementGateTests
     {
         var (gate, submitter) = BuildGate(authorizer: (subject, _) => subject == "owner");
 
-        var result = await gate.SettleAsync(FlowId, "stranger", kind => $"settle-{kind}", default);
+        var result = await gate.SettleAsync(ChainId, "stranger", kind => $"settle-{kind}", default);
 
         Assert.Equal(FlowSettlementGate.Forbidden, result.RejectionCode);
         Assert.Null(result.Settled);
@@ -68,7 +72,7 @@ public sealed class FlowAuditAndSettlementGateTests
     {
         var (gate, submitter) = BuildGate(authorizer: (subject, _) => subject == "owner");
 
-        var result = await gate.SettleAsync(FlowId, "owner", kind => $"settle-{kind}", default);
+        var result = await gate.SettleAsync(ChainId, "owner", kind => $"settle-{kind}", default);
 
         Assert.Null(result.RejectionCode);
         Assert.NotNull(result.Settled);
@@ -90,8 +94,8 @@ public sealed class FlowAuditAndSettlementGateTests
     {
         var (gate, submitter) = BuildGate(authorizer: (subject, _) => subject == "owner");
 
-        await gate.SettleAsync(FlowId, "owner", kind => "settle-compensate", default);
-        await gate.SettleAsync(FlowId, "owner", kind => "settle-compensate", default);
+        await gate.SettleAsync(ChainId, "owner", kind => "settle-compensate", default);
+        await gate.SettleAsync(ChainId, "owner", kind => "settle-compensate", default);
 
         // 捕获面按请求号模拟动作闸的幂等：第二次同号只回放既有终态，不新增动作。
         Assert.Single(submitter.Submissions);
@@ -115,9 +119,9 @@ public sealed class FlowAuditAndSettlementGateTests
             new FlowStep("buy.order.create", _ => Json("""{"ref":"PO-1"}""")),
         ]);
 
-        await orchestrator.SubmitAsync(flow, "wang", i => $"flow-req-{i}", default);
+        await orchestrator.SubmitAsync(flow, "wang", ChainId, i => $"flow-req-{i}", default);
 
-        var recorded = await audit.LoadAsync(FlowId, default);
+        var recorded = await audit.LoadAsync(ChainId, default);
         Assert.NotNull(recorded);
         Assert.Equal("{}", recorded!.Steps[0].ArgumentsJson);
         Assert.Equal("""{"ref":"PO-1"}""", recorded.Steps[1].ArgumentsJson);
@@ -144,7 +148,7 @@ public sealed class FlowAuditAndSettlementGateTests
                     """{"name":"运维"}"""),
             ]);
 
-        var result = await gate.SettleAsync(FlowId, "owner", kind => $"settle-{kind}", default);
+        var result = await gate.SettleAsync(ChainId, "owner", kind => $"settle-{kind}", default);
 
         Assert.Equal(FlowSettlementGate.FlowNotFound, result.RejectionCode);
         Assert.Null(result.Settled);
@@ -162,19 +166,19 @@ public sealed class FlowAuditAndSettlementGateTests
         var submitter = new CapturingSubmitter();
         var gate = BuildGateWith(audit, submitter, authorizer: (_, _) => true);
 
-        await gate.SettleAsync(FlowId, "owner", kind => $"settle-{kind}", default);
+        await gate.SettleAsync(ChainId, "owner", kind => $"settle-{kind}", default);
 
-        var recorded = await audit.LoadAsync(FlowId, default);
+        var recorded = await audit.LoadAsync(ChainId, default);
         Assert.Equal(SettlementDecisions.Compensate, recorded!.SettlementDecision);
 
         // 首次写入必须返回 true——调用方靠这个返回值判断「这次是不是我写的」。
         var fresh = new InMemoryFlowAuditStore();
         await fresh.SaveAsync(recorded with { SettlementDecision = null }, default);
-        Assert.True(await fresh.RecordSettlementAsync(FlowId, SettlementDecisions.None, default));
-        Assert.False(await audit.RecordSettlementAsync(FlowId, SettlementDecisions.Hold, default));
+        Assert.True(await fresh.RecordSettlementAsync(ChainId, SettlementDecisions.None, default));
+        Assert.False(await audit.RecordSettlementAsync(ChainId, SettlementDecisions.Hold, default));
         Assert.False(await audit.RecordSettlementAsync("no-such-flow", SettlementDecisions.Hold, default));
 
-        var after = await audit.LoadAsync(FlowId, default);
+        var after = await audit.LoadAsync(ChainId, default);
         Assert.Equal(SettlementDecisions.Compensate, after!.SettlementDecision);
     }
 
@@ -187,7 +191,7 @@ public sealed class FlowAuditAndSettlementGateTests
     {
         var (gate, submitter) = BuildGate(authorizer: null);
 
-        var result = await gate.SettleAsync(FlowId, "anyone", kind => $"settle-{kind}", default);
+        var result = await gate.SettleAsync(ChainId, "anyone", kind => $"settle-{kind}", default);
 
         Assert.Null(result.RejectionCode);
         Assert.NotNull(result.Settled);
@@ -206,7 +210,7 @@ public sealed class FlowAuditAndSettlementGateTests
         await Assert.ThrowsAsync<ArgumentException>(
             () => gate.SettleAsync("", "owner", k => k, default).AsTask());
         await Assert.ThrowsAsync<ArgumentException>(
-            () => gate.SettleAsync(FlowId, "  ", k => k, default).AsTask());
+            () => gate.SettleAsync(ChainId, "  ", k => k, default).AsTask());
 
         Assert.Empty(submitter.Submissions);
     }
@@ -230,7 +234,7 @@ public sealed class FlowAuditAndSettlementGateTests
             authorizer: (_, _) => true,
             flowFor: (_, _) => throw new KeyNotFoundException("flow"));
 
-        var noFlow = await missingFlow.SettleAsync(FlowId, "owner", k => k, default);
+        var noFlow = await missingFlow.SettleAsync(ChainId, "owner", k => k, default);
         Assert.Equal(FlowSettlementGate.FlowNotFound, noFlow.RejectionCode);
         Assert.Empty(submitter.Submissions);
         Assert.Empty(submitter2.Submissions);
@@ -255,7 +259,7 @@ public sealed class FlowAuditAndSettlementGateTests
                     """{"ref":"PO-1"}"""),
             ]);
 
-        var result = await gate.SettleAsync(FlowId, "owner", kind => $"settle-{kind}", default);
+        var result = await gate.SettleAsync(ChainId, "owner", kind => $"settle-{kind}", default);
 
         Assert.Null(result.RejectionCode);
         Assert.NotNull(result.Settled);
@@ -285,12 +289,12 @@ public sealed class FlowAuditAndSettlementGateTests
                     """{"ref":"PO-1"}"""),
             ]);
 
-        var result = await gate.SettleAsync(FlowId, "owner", kind => $"settle-{kind}", default);
+        var result = await gate.SettleAsync(ChainId, "owner", kind => $"settle-{kind}", default);
 
         Assert.Null(result.RejectionCode);
         Assert.Equal(SettlementDecisions.WaitApproval, result.Settled!.Decision);
         Assert.Empty(submitter.Submissions);
-        var recorded = await audit.LoadAsync(FlowId, default);
+        var recorded = await audit.LoadAsync(ChainId, default);
         Assert.Null(recorded!.SettlementDecision);
     }
 
@@ -309,7 +313,7 @@ public sealed class FlowAuditAndSettlementGateTests
             new FlowAuditStep(1, "buy.order.create", "chain-1", ActionStatuses.Failed, null,
                 """{"ref":"PO-1"}"""),
         ];
-        audit.SaveAsync(new FlowAuditRecord(flowId, state, steps, null, "2026-12-09T00:00:00Z"),
+        audit.SaveAsync(new FlowAuditRecord(ChainId, flowId, state, steps, null, "2026-12-09T00:00:00Z"),
             default).GetAwaiter().GetResult();
 
         var service = new FlowSettlementService(submitter, new EmptyResolver());
@@ -339,7 +343,7 @@ public sealed class FlowAuditAndSettlementGateTests
             new FlowAuditStep(1, "buy.order.create", "chain-1", ActionStatuses.Failed, null,
                 """{"ref":"PO-1"}"""),
         ];
-        audit.SaveAsync(new FlowAuditRecord(flowId, FlowStates.Failed, steps, null, "2026-12-09T00:00:00Z"),
+        audit.SaveAsync(new FlowAuditRecord(ChainId, flowId, FlowStates.Failed, steps, null, "2026-12-09T00:00:00Z"),
             default).GetAwaiter().GetResult();
 
         var submitter = new CapturingSubmitter();

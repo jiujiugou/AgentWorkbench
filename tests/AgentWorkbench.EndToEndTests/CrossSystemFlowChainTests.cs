@@ -37,6 +37,7 @@ namespace AgentWorkbench.EndToEndTests;
 public sealed class CrossSystemFlowChainTests : IDisposable
 {
     private const string FlowId = "hr.department.provision";
+    private const string ChainId = "chainc-chain";
     private const string Subject = "wang";
 
     private readonly string _dir;
@@ -105,7 +106,7 @@ public sealed class CrossSystemFlowChainTests : IDisposable
         Assert.True(_catalog.TryGet(FlowId, out var flow), "流程目录里没有这条链——FlowSettings 不完整时它不会注册");
 
         // ── 第 1 步（Odoo 建部门）要审批 → 链停在挂起，外部零调用 ──
-        var r1 = await _orchestrator.SubmitAsync(flow, Subject, StepId, default);
+        var r1 = await _orchestrator.SubmitAsync(flow, Subject, ChainId, StepId, default);
         Assert.Equal(FlowStates.Suspended, r1.State);
         Assert.NotNull(r1.Stopped);
         Assert.Equal("odoo.hr.department.create", r1.Stopped!.ActionKey);
@@ -128,14 +129,15 @@ public sealed class CrossSystemFlowChainTests : IDisposable
         Assert.Equal(2, _odoo.Calls.Count);
 
         // ── 续跑：第 1 步幂等回放，第 2 步（Dolibarr 建采购单）挂起等审批 ──
-        var r2 = await _orchestrator.SubmitAsync(flow, Subject, StepId, default);
+        var r2 = await _orchestrator.SubmitAsync(flow, Subject, ChainId, StepId, default);
         Assert.Equal(FlowStates.Suspended, r2.State);
         Assert.Single(r2.Completed);
         Assert.Equal("dolibarr.supplierorder.create", r2.Stopped!.ActionKey);
 
         // P03：链级记录随续跑推进——两步都在，第 1 步不再是 pending。
-        var afterR2 = await _flowAudit.LoadAsync(FlowId, default);
+        var afterR2 = await _flowAudit.LoadAsync(ChainId, default);
         Assert.NotNull(afterR2);
+        Assert.Equal(FlowId, afterR2!.FlowId);
         Assert.Equal(2, afterR2!.Steps.Count);
         Assert.Equal(ActionStatuses.Succeeded, afterR2.Steps[0].Status);
         Assert.Equal("42", afterR2.Steps[0].ExternalId);
@@ -154,11 +156,11 @@ public sealed class CrossSystemFlowChainTests : IDisposable
         Assert.Equal("/supplierorders", _dolibarr.Calls[0].Path);
 
         // ── 再续跑：第 2 步的失败被观察到 → 链终态 failed ──
-        var r3 = await _orchestrator.SubmitAsync(flow, Subject, StepId, default);
+        var r3 = await _orchestrator.SubmitAsync(flow, Subject, ChainId, StepId, default);
         Assert.Equal(FlowStates.Failed, r3.State);
         Assert.Equal(ActionStatuses.Failed, r3.Stopped!.Result.Status);
 
-        var record = await _flowAudit.LoadAsync(FlowId, default);
+        var record = await _flowAudit.LoadAsync(ChainId, default);
         Assert.NotNull(record);
         Assert.Equal(FlowStates.Failed, record!.State);
         Assert.Equal(2, record.Steps.Count);
@@ -170,18 +172,19 @@ public sealed class CrossSystemFlowChainTests : IDisposable
         {
             var found = await _flowAudit.FindByRequestIdAsync(step.RequestId, default);
             Assert.NotNull(found);
-            Assert.Equal(FlowId, found!.FlowId);
+            Assert.Equal(ChainId, found!.ChainId);
+            Assert.Equal(FlowId, found.FlowId);
         }
 
         // ── P01 拒绝臂：不是本人 → 拒绝，零补偿提交 ──
         var claimedBefore = Scalar("select count(*) from action_idempotency");
-        var denied = await _gate.SettleAsync(FlowId, "stranger", SettleId, default);
+        var denied = await _gate.SettleAsync(ChainId, "stranger", SettleId, default);
         Assert.Equal(FlowSettlementGate.Forbidden, denied.RejectionCode);
         Assert.Null(denied.Settled);
         Assert.Equal(claimedBefore, Scalar("select count(*) from action_idempotency"));
 
         // ── P01 允许臂：抵消作为一条独立动作提交，过五道闸后挂起等审批 ──
-        var settled = await _gate.SettleAsync(FlowId, Subject, SettleId, default);
+        var settled = await _gate.SettleAsync(ChainId, Subject, SettleId, default);
         Assert.Null(settled.RejectionCode);
         Assert.NotNull(settled.Settled);
         Assert.Equal(SettlementDecisions.Compensate, settled.Settled!.Decision);
@@ -193,7 +196,7 @@ public sealed class CrossSystemFlowChainTests : IDisposable
         Assert.Equal(SettleId("compensate"), compensation.Request.RequestId);
 
         // 收场决定落进链级记录，且终态不被改写。
-        var withDecision = await _flowAudit.LoadAsync(FlowId, default);
+        var withDecision = await _flowAudit.LoadAsync(ChainId, default);
         Assert.Equal(SettlementDecisions.Compensate, withDecision!.SettlementDecision);
         Assert.Equal(FlowStates.Failed, withDecision.State);
 

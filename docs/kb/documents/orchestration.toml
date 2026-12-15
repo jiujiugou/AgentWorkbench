@@ -6,6 +6,8 @@ path = "docs/core/动作编排.md"
 watch = [
   "src/Core/ActionOrchestration/**",                                     # 编排本身只有顺序/交接/挂起/终态四件事
   "src/Core/Actions/AgentWorkbench.ActionSettlement/**",                  # 链停下之后的收场（先问还是先抵）
+  "src/Host/AgentWorkbench.Webapi/Action/FlowContinuationService.cs",     # 审批后的确定性续跑（宿主驱动）
+  "src/Host/AgentWorkbench.Webapi/Action/RunFlowTool.cs",                 # 按流程目录提交 + 新输入号防重
   "tests/AgentWorkbench.ApplicationTests/ActionGateway/FlowSettlement*.cs",
   "tests/AgentWorkbench.UnitTests/Core/ActionOrchestration/**",           # 编排的行为判据与边界约束
   "tests/AgentWorkbench.UnitTests/Domains/Procurement/**",                # 合成域：四环示范 + 多角色约束
@@ -26,6 +28,16 @@ symbols = ["ActionOrchestrator", "SubmitAsync"]
 type = "source"
 path = "src/Core/Actions/AgentWorkbench.ActionSettlement/FlowSettlementService.cs"
 symbols = ["FlowSettlementService", "SettleAsync", "CompensateAsync", "VerifyFirstAsync", "SettlementDecisions", "FlowSettlementResult"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Action/FlowContinuationService.cs"
+symbols = ["IFlowContinuation", "FlowContinuationService", "ContinueAsync"]
+
+[[documents.evidence]]
+type = "source"
+path = "src/Host/AgentWorkbench.Webapi/Action/RunFlowTool.cs"
+symbols = ["RunFlowTool", "RunAsync", "FindUnfinishedDuplicateAsync", "FlowInProgressCode"]
 
 [[documents.evidence]]
 type = "source"
@@ -62,6 +74,16 @@ path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowSettlementTests.
 type = "test"
 path = "tests/AgentWorkbench.ApplicationTests/Live/FlowSettlementLiveTests.cs"
 
+# 审批后的确定性续跑（P17）
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowContinuationTests.cs"
+
+# 流程入口与新输入号防重（P17）
+[[documents.evidence]]
+type = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/RunFlowToolTests.cs"
+
 # 链级审计落库 + 收场入口权限（P01/P03）
 [[documents.evidence]]
 type = "test"
@@ -96,3 +118,15 @@ claim = "跨系统收场真连判据 1 条（Odoo 建部门 / Dolibarr 真拒 / 
 check = "test-count"
 path = "tests/AgentWorkbench.ApplicationTests/Live/FlowSettlementLiveTests.cs"
 expect = 1
+
+[[documents.fact]]
+claim = "确定性续跑判据 3 条（批准自动推进、拒绝归 failed、旧记录缺来源键不续跑）"
+check = "test-count"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowContinuationTests.cs"
+expect = 3
+
+[[documents.fact]]
+claim = "流程入口判据 6 条（两步顺序、未知流程拒绝、输入重放/新号分链、新输入号遇未完成链拒绝、目录固定、身份缺失拒绝）"
+check = "test-count"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/RunFlowToolTests.cs"
+expect = 6

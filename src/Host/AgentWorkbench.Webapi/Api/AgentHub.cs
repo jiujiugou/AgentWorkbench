@@ -13,6 +13,7 @@ using AgentWorkbench.Knowledge.Local;
 using AgentWorkbench.Knowledge.Local.Citations;
 using AgentWorkbench.Webapi.Knowledge;
 using AgentWorkbench.Persistence;
+using AgentWorkbench.Ports;
 using AgentWorkbench.Shared;
 using AgentWorkbench.Shared.Options;
 using AgentWorkbench.Runtime.Tools;
@@ -79,6 +80,7 @@ public sealed class AgentHub : Hub
     private readonly KnowledgeOptions _knowledgeOptions;
     private readonly IActionSubjectScope _subjectScope;
     private readonly IKnowledgeEvidenceScope _knowledgeEvidence;
+    private readonly IInputReceiptStore _inputReceipts;
     private readonly ILogger<AgentHub> _logger;
 
     /// <summary>每个连接当前的生成任务，用于"停止生成"与断线取消。</summary>
@@ -91,6 +93,7 @@ public sealed class AgentHub : Hub
         IOptions<KnowledgeOptions> knowledgeOptions,
         IActionSubjectScope subjectScope,
         IKnowledgeEvidenceScope knowledgeEvidence,
+        IInputReceiptStore inputReceipts,
         ILogger<AgentHub> logger)
     {
         _harness = harness;
@@ -99,6 +102,7 @@ public sealed class AgentHub : Hub
         _knowledgeOptions = knowledgeOptions.Value;
         _subjectScope = subjectScope;
         _knowledgeEvidence = knowledgeEvidence;
+        _inputReceipts = inputReceipts;
         _logger = logger;
     }
 
@@ -182,6 +186,30 @@ public sealed class AgentHub : Hub
             if (!capabilities.Llm)
             {
                 await sink.ErrorAsync("模型未配置：请在「设置」页添加供应商与模型。", linked.Token);
+                return;
+            }
+
+            // 输入级去重（P17）：键 =（认证主体, 输入号），会话号此刻尚未确定、不能进键。
+            // 必须在建会话 / 落 user 消息 / 起模型 run 之前占位：同一输入重复送达只允许一次 run。
+            // 写入失败不降级——吞掉异常照跑，等于同一输入第二次来时找不到回执、去重失效。
+            var inputSubject = $"{tenantId}:{userId}";
+            bool accepted;
+            try
+            {
+                accepted = await _inputReceipts.TryAcceptAsync(inputSubject, request.ClientMessageId, linked.Token);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "输入回执写入失败，拒绝本次 run");
+                await sink.ErrorAsync(
+                    $"输入去重记录写入失败（{InputIdentity.ReceiptWriteFailedCode}），本次未执行，请稍后重试。",
+                    CancellationToken.None);
+                return;
+            }
+            if (!accepted)
+            {
+                await sink.ErrorAsync(
+                    $"该输入已提交过（{InputIdentity.DuplicateCode}），未重复执行。", linked.Token);
                 return;
             }
 

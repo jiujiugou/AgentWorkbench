@@ -1,4 +1,4 @@
-﻿using AgentWorkbench.ActionGateway;
+using AgentWorkbench.ActionGateway;
 using AgentWorkbench.ActionOrchestration;
 using AgentWorkbench.ApplicationTests.Support;
 using AgentWorkbench.TestKit;
@@ -102,6 +102,120 @@ public sealed class RunFlowToolTests
             Assert.Equal(0, reply.RootElement.GetProperty("steps").GetArrayLength());
         }
         finally { cleanup(); }
+    }
+
+    /// <summary>
+    /// P16 宿主入口：链实例号从（会话号 + 输入号 + 流程名）派生。
+    /// 同一句话重放落同一条链（一行）；换一个输入号是另一次运行（第二行），不覆盖第一条。
+    /// 负控：把 DeriveFlowChainId 改成返回 flowId 常量 → 第二次运行覆盖第一次，List 只有 1 行，本条红。
+    /// </summary>
+    [Fact]
+    public async Task 同一次输入重放同一条链_新输入号落另一条链()
+    {
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            var options = new GiteaOptions("https://gitea.example", "t", "owner", "repo");
+            var set = new GiteaActionSet(options, new StubGiteaTransport
+            {
+                DefaultResponse = new GiteaResponse(200, GiteaTestData.RepoBody),
+            });
+            var trace = new SqliteTraceStore(connections);
+            var service = new ActionRunService(set, trace, new SqliteActionRunStore(connections), trace);
+            var audit = new SqliteFlowAuditStore(connections);
+            var orchestrator = new ActionOrchestrator(service, audit);
+            var catalog = new FlowCatalog(set, "owner", "repo");
+
+            var firstInput = new RunFlowTool(orchestrator, catalog,
+                new FixedSubject("wang"), new FixedOrigin("conv-1", "msg-1"));
+            var secondInput = new RunFlowTool(orchestrator, catalog,
+                new FixedSubject("wang"), new FixedOrigin("conv-1", "msg-2"));
+
+            await firstInput.RunAsync("gitea.repo.read");
+            await firstInput.RunAsync("gitea.repo.read"); // 同一次输入重放：仍是同一条链
+            var afterReplay = await audit.ListAsync(default);
+            Assert.Single(afterReplay);
+
+            await secondInput.RunAsync("gitea.repo.read"); // 另一次输入：另一条链
+            var rows = await audit.ListAsync(default);
+            Assert.Equal(2, rows.Count);
+            Assert.All(rows, r => Assert.Equal("gitea.repo.read", r.FlowId));
+            Assert.Equal(2, rows.Select(r => r.ChainId).Distinct().Count());
+        }
+        finally { cleanup(); }
+    }
+
+    /// <summary>
+    /// P17 新输入号规则：同主体 + 同流程 + 同首步参数已有一条未完成链（挂起等审批）时，
+    /// 用户另发「继续」带来的新 clientMessageId 不能新建第二条链、不能从第一步重来。
+    /// 同一次输入重放（同 chainId）仍放行；不同主体互不影响。
+    /// 负控：删掉 FindUnfinishedDuplicateAsync 的拒绝 → 第二次会建出第二条链，本条红。
+    /// </summary>
+    [Fact]
+    public async Task P17_新输入号遇到未完成同流程链_拒绝并给出可读原因()
+    {
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            var set = new TestActionSet();
+            var trace = new SqliteTraceStore(connections);
+            var service = new ActionRunService(set, trace, new SqliteActionRunStore(connections), trace);
+            var audit = new SqliteFlowAuditStore(connections);
+            var orchestrator = new ActionOrchestrator(service, audit);
+            using var args = JsonDocument.Parse("""{"n":1}""");
+            var flow = new ActionFlow("flow-guard", [
+                new FlowStep("test.submit", _ => args.RootElement.Clone()),
+            ]);
+            var catalog = new FixedCatalog(flow);
+
+            var first = new RunFlowTool(orchestrator, catalog,
+                new FixedSubject("wang"), new FixedOrigin("conv-1", "msg-1"), audit);
+            var replay = new RunFlowTool(orchestrator, catalog,
+                new FixedSubject("wang"), new FixedOrigin("conv-1", "msg-1"), audit);
+            var second = new RunFlowTool(orchestrator, catalog,
+                new FixedSubject("wang"), new FixedOrigin("conv-1", "msg-2"), audit);
+            var other = new RunFlowTool(orchestrator, catalog,
+                new FixedSubject("li"), new FixedOrigin("conv-2", "msg-3"), audit);
+
+            var r1 = JsonDocument.Parse(await first.RunAsync("flow-guard")).RootElement;
+            Assert.Equal("suspended", r1.GetProperty("state").GetString());
+            Assert.Single(await audit.ListAsync(default));
+
+            // 同一次输入重放：同一 chainId，幂等回放，不新建第二条链。
+            var same = JsonDocument.Parse(await replay.RunAsync("flow-guard")).RootElement;
+            Assert.Equal("suspended", same.GetProperty("state").GetString());
+            Assert.Single(await audit.ListAsync(default));
+
+            // 新输入号（用户打字「继续」）：拒绝并给出可读原因，不新建链、零执行。
+            var r2 = JsonDocument.Parse(await second.RunAsync("flow-guard")).RootElement;
+            Assert.Equal("rejected", r2.GetProperty("state").GetString());
+            Assert.Equal(RunFlowTool.FlowInProgressCode, r2.GetProperty("code").GetString());
+            Assert.Contains("已有未完成", r2.GetProperty("message").GetString());
+            Assert.Single(await audit.ListAsync(default));
+            Assert.Equal(0, set.ExecutorStub.WriteCallCount);
+
+            // 不同主体：不是同一次意图归属，允许自己的链。
+            var r3 = JsonDocument.Parse(await other.RunAsync("flow-guard")).RootElement;
+            Assert.Equal("suspended", r3.GetProperty("state").GetString());
+            Assert.Equal(2, (await audit.ListAsync(default)).Count);
+        }
+        finally { cleanup(); }
+    }
+
+    private sealed class FixedCatalog(ActionFlow flow) : IFlowCatalog
+    {
+        public IReadOnlyList<FlowDescriptor> List() => [new(flow.FlowId, "test", flow.Steps.Count)];
+
+        public bool TryGet(string flowId, out ActionFlow found)
+        {
+            if (string.Equals(flowId, flow.FlowId, StringComparison.Ordinal))
+            {
+                found = flow;
+                return true;
+            }
+            found = null!;
+            return false;
+        }
     }
 
     [Fact]

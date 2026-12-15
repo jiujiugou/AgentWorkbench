@@ -7,7 +7,7 @@
 ## 界面投影（本模块独有的职责）
 
 `messages`（`conversations` 子表）是**宿主投影，不是底座能力，也不是模型记忆**。
-它只回答「浏览器刷新后该显示什么」：由 `Hubs/AgentHub.cs` 决定写什么、何时写
+它只回答「浏览器刷新后该显示什么」：由 `Api/AgentHub.cs` 决定写什么、何时写
 （`RunAsync` 里 run 前写 user、`SaveAnswerAsync` 收尾写 assistant 且空答复不写），
 `ConversationsController` 读，`web/` 消费。
 
@@ -27,12 +27,12 @@
 换 CLI / 定时任务根本没有重放这回事——**这是 web 宿主特有的面，解法只在 Host，不进 `src/Core`**：
 换域 diff = 0，非 web 宿主也不必伪造输入号。这条边界是 2026-11-09 定下的。
 
-**落在哪**：`Actions/InputIdentity.cs` 是唯一守卫，会起工具环的 web 入口只有 Hub，它调它。
+**落在哪**：`Action/InputIdentity.cs` 是唯一守卫，会起工具环的 web 入口只有 Hub，它调它。
 
-- `Hubs/AgentHub.cs`：`ChatRequest.ClientMessageId` 必填。判空在 `Generations.TryAdd` **之前**——
+- `Api/AgentHub.cs`：`ChatRequest.ClientMessageId` 必填。判空在 `Generations.TryAdd` **之前**——
   缺了不建会话、不落 user 消息、不探活、不起 run、不建身份作用域。
 
-- `Actions/ActionSubjectProvider.cs`：`Begin` 的会话与消息标识改为必填，作用域内身份必非空，
+- `Action/ActionSubjectProvider.cs`：`Begin` 的会话与消息标识改为必填，作用域内身份必非空，
   工具环里的 `IActionOriginProvider` 因而拿得到「这是哪一次输入」。
 
 **已关掉的一条入口**：v1 的 `POST /api/harness/run` 于 2026-11-09 移除。它能绕过会话直接起工具环，
@@ -42,11 +42,15 @@
 **没改什么**：`src/Core` 行为零改动。`ActionRequestId.Derive` 的「缺省回退随机号」保留，从这两条 web 入口
 都走不到；判重表、结果回放（`replayed_from_idempotency`）、超时只查证一律没动。
 
-**边界（动作判重 ≠ run 判重）**：`clientMessageId` 让 `requestId` 稳定，`action_idempotency`
-按它收敛的是**动作**。Hub 每次调用仍会建会话、落 user 消息、起一次完整 run、写历史与轨迹；
-`Generations` 按连接、`ISessionRunGate` 只保同一时刻一个 run，两道都挡不住重发。
-因此当前对话入口不自动重发；要开，须先在 Host 补输入级去重（键 = 认证主体 + 输入号；
-会话 id 此刻尚未确定），且去重写入失败必须拒绝本次 run。这不是待办清单，是开启重放的前置条件。
+**输入级去重（P17）**：`clientMessageId` 让 `requestId` 稳定，`action_idempotency`
+按它收敛的是**动作**；Hub 每次调用仍会建会话、落 user 消息、起一次完整 run、写历史与轨迹。
+`Generations` 按连接、`ISessionRunGate` 只保同一时刻一个 run，两道都挡不住传输层重发。
+所以 Hub 入口另有一层输入回执：`AgentHub.RunAsync` 在建立会话、落 user 消息、探活与起模型 run
+**之前**，按（认证主体, 输入号）调用 `IInputReceiptStore.TryAcceptAsync` 在 `input_receipts` 占位。
+已占位则直接拒绝（`client_message_id_duplicate`，不建会话、不落消息、不起 run）；回执写入失败
+按 fail-closed 拒绝本次 run（`input_receipt_write_failed`），不降级照跑。键里不放会话号——去重发生时
+新会话尚未确定；回执落 SQLite，重启后同一输入号再送达仍认得出。
+它只回答「这次输入号是否已受理过」，不回放历史答案；动作结果与幂等仍归动作闸。
 
 **新增动作入口前**，先回到本节把身份放进作用域或调用 `InputIdentity.Derive`。
 v1 的 Workflow `AgentStepExecutor` 曾绕过 Host 直调 `IAgentHarness.RunAsync`（身份退化成随机号），
@@ -56,4 +60,7 @@ v1 的 Workflow `AgentStepExecutor` 曾绕过 Host 直调 `IAgentHarness.RunAsyn
 H1/H3 锁「两条入口缺身份零副作用」，H2/H8 锁「身份真的进作用域」，H4 锁「同号重放只执行一次」，
 H5 锁「换一次输入仍是新请求」（防误杀真实需求），H6 锁键序 / 参数语义，H7 锁提交体形状，
 H11 锁「产品后端不得再暴露 HTTP 起 run 入口」。
-负控：删掉任一入口判空 → H1/H3 红；把 `Derive` 改回随机 → H4/H6 红。
+输入回执判据在 `AgentHubTests`（同一输入号重复送达只起一次 run、回执写入失败按 fail-closed 拒绝、
+换认证主体互不影响）与 `SqliteInputReceiptStoreTests`（真 SQLite 占位唯一、八个并发只成一个）。
+负控：删掉任一入口判空 → H1/H3 红；把 `Derive` 改回随机 → H4/H6 红；把 Hub 入口占位改成恒接受 →
+`AgentHubTests` 重复送达与写入失败两例红（2026-12-15 实测，已恢复）。

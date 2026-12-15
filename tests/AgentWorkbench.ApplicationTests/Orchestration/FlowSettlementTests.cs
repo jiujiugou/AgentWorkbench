@@ -1,4 +1,4 @@
-﻿namespace AgentWorkbench.ApplicationTests.Orchestration;
+namespace AgentWorkbench.ApplicationTests.Orchestration;
 
 using System.Text.Json;
 using AgentWorkbench.ActionGateway;
@@ -46,7 +46,7 @@ public sealed class FlowSettlementTests
         buy.Script[DraftKey] = r => Failed(r, "upstream_rejected");
 
         var flow = TwoStep(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
 
         Assert.Equal(FlowStates.Failed, result.State);
 
@@ -86,7 +86,7 @@ public sealed class FlowSettlementTests
         buy.Script[DraftKey] = r => Failed(r, "upstream_rejected");
 
         var flow = TwoStep(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         Assert.Equal(SettlementDecisions.Compensate, settle.Decision);
@@ -112,7 +112,7 @@ public sealed class FlowSettlementTests
         buy.Script[DraftKey] = r => Escrowed(r);
 
         var flow = TwoStep(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
 
         Assert.Equal(FlowStates.Escrowed, result.State);
 
@@ -138,7 +138,7 @@ public sealed class FlowSettlementTests
         buy.Script[BuyQueryKey] = r => Ok(r, externalId: "77");
 
         var flow = TwoStepWithVerification(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         // 查证说「其实已经建出来了」→ 不该补偿，应按同一句话重跑从未完成的步骤继续。
@@ -161,7 +161,7 @@ public sealed class FlowSettlementTests
         buy.Script[BuyQueryKey] = r => Failed(r, "not_found");
 
         var flow = TwoStepWithVerification(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         Assert.Equal(SettlementDecisions.Compensate, settle.Decision);
@@ -186,7 +186,7 @@ public sealed class FlowSettlementTests
         buy.Script[DraftKey] = r => Failed(r, "upstream_rejected");
 
         var flow = TwoStep(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
 
         var first = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
         var second = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
@@ -215,7 +215,7 @@ public sealed class FlowSettlementTests
         buy.Script[DraftKey] = r => Failed(r, "upstream_rejected");
 
         var flow = TwoStep(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         var first = Assert.Single(settle.Completed);
@@ -245,7 +245,7 @@ public sealed class FlowSettlementTests
         buy.Script[DraftKey] = r => Failed(r, "upstream_rejected");
 
         var flow = TwoStep(compensation: null);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         Assert.Equal(SettlementDecisions.Hold, settle.Decision);
@@ -276,7 +276,7 @@ public sealed class FlowSettlementTests
             ],
             CompensateFirstStep);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         Assert.Equal(SettlementDecisions.Hold, settle.Decision);
@@ -437,7 +437,7 @@ public sealed class FlowSettlementTests
             ],
             CompensateFirstStep);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         Assert.Equal(SettlementDecisions.Hold, settle.Decision);
@@ -459,7 +459,7 @@ public sealed class FlowSettlementTests
         buy.Script[BuyQueryKey] = r => Timeout(r);
 
         var flow = TwoStepWithVerification(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         Assert.Equal(SettlementDecisions.Hold, settle.Decision);
@@ -572,7 +572,7 @@ public sealed class FlowSettlementTests
             r.RequestId, ActionStatuses.Succeeded, "ok", null, null, default);
 
         var flow = TwoStepWithVerification(CompensateFirstStep);
-        var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
         var settle = await settlement.SettleAsync(flow, result, "wang", CaseId, default);
 
         Assert.Equal(SettlementDecisions.Resume, settle.Decision);

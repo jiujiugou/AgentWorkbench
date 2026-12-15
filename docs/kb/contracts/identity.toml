@@ -113,3 +113,23 @@ path = "tests/AgentWorkbench.ArchitectureTests/写端点授权门禁.cs"
 cases = ["写端点必须显式声明角色"]
 strength = "扫 Api/ 源码：每个 [HttpPost/Put/Patch/Delete] 检查类级或方法级 [Authorize(Roles=...)]、方法级 [AllowAnonymous]、或白名单；同时断言扫到的写端点数 > 0（防空扫恒真）与白名单无陈旧条目"
 mutation = "去掉 SettingsController 类级 [Authorize(Roles=...)] → 红并点名写端点；降成裸 [Authorize] → 同样红（证明查的是 Roles 不是 Authorize）；白名单塞一个不存在的方法 → 陈旧条目断言红（三条均实测 2026-12-06）"
+
+[[contract]]
+id = "IDENTITY-INPUT-001"
+section = "3.7"
+document = "docs/core/身份与权限.md"
+statement = "同一认证主体与同一输入号只允许起一次 run：入口在建立会话、落 user 消息与起模型 run 之前按（租户:用户, 输入号）在持久化回执表占位，已占位则拒绝送达；回执写入失败按 fail-closed 拒绝本次 run，不降级放行"
+impl_path = "src/Host/AgentWorkbench.Webapi/Api/AgentHub.cs"
+impl_symbols = ["RunAsync", "TryAcceptAsync", "DuplicateCode", "ReceiptWriteFailedCode"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Host/Api/AgentHubTests.cs"
+cases = ["同一输入号重复送达_只起一次run不重复落消息", "输入回执写入失败_按fail_closed拒绝本次run", "同一输入号不同认证主体互不影响"]
+strength = "入口级：真 AgentHub + 假会话仓储/假模型，同一输入号第二次到达时不建会话、不落消息、不起 run；回执存储抛异常时也不建会话不起 run；换认证主体用同一输入号互不影响"
+mutation = "把入口占位改成恒 accepted=true、不调用 TryAcceptAsync → 「同一输入号重复送达」与「输入回执写入失败」两例红（2026-12-15 实测，已恢复）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteInputReceiptStoreTests.cs"
+cases = ["P17_R1_同一主体同输入号只占位一次_换主体或输入号各自首次", "P17_R2_并发占位只有一个成功"]
+strength = "真 SQLite 临时库 + 新实例读回（模拟重启）：同主体同输入号首次 true、再次 false，换主体或换输入号各自首次；八个并发占位只有一个得到 true。主键（subject, client_message_id）+ INSERT OR IGNORE 是原子唯一约束"
+mutation = "预设（未逐条实测）：把 INSERT OR IGNORE 改成无条件 INSERT → 第二次占位抛唯一约束，P17_R1 红；把联合主键里的 subject 去掉 → 不同主体同输入号互相挡住，P17_R1 红"

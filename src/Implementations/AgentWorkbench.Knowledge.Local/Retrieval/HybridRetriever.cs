@@ -136,6 +136,7 @@ public sealed class HybridRetriever
                 ChunkId = chunkId,
                 DocumentId = chunk.DocumentId,
                 FileName = chunk.FileName,
+                DocumentSha256 = chunk.DocumentSha256,
                 Seq = chunk.Seq,
                 Heading = chunk.Heading,
                 PageFrom = chunk.PageFrom,
@@ -241,6 +242,7 @@ public sealed class HybridRetriever
         var rows = await connection.QueryAsync<ChunkView>(
             """
             SELECT c.id AS ChunkId, c.document_id AS DocumentId, d.file_name AS FileName,
+                   d.sha256 AS DocumentSha256,
                    c.seq AS Seq, c.heading AS Heading,
                    c.page_from AS PageFrom, c.page_to AS PageTo, c.content AS Content
             FROM chunks c
@@ -257,6 +259,7 @@ public sealed class HybridRetriever
         public long ChunkId { get; set; }
         public string DocumentId { get; set; } = string.Empty;
         public string FileName { get; set; } = string.Empty;
+        public string? DocumentSha256 { get; set; }
         public int Seq { get; set; }
         public string? Heading { get; set; }
         public int PageFrom { get; set; }

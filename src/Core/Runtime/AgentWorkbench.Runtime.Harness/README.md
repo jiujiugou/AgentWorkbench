@@ -1,6 +1,6 @@
 # Agent 运行时编排门面（AgentHarness）
 
-- **适用侧**：底座 ｜ **寿命**：现状（就近维护） ｜ **最后校准**：2026-11-21
+- **适用侧**：底座 ｜ **寿命**：现状（就近维护） ｜ **最后校准**：2026-12-15
 
 这个模块只干一件事：**把模型交互 / 工具调用 / 执行控制 / 上下文 / 记忆 / 可观测装配成一条流水线，
 一次 run 走一遍，并把这次 run 的结局归类**。
@@ -24,7 +24,7 @@ ResolveSessionId(请求的 SessionId)                    会话标识（缺省�
   → ISessionRunGate.TryAcquireAsync(sessionId)         会话互斥（抢不到 → session_busy，直接返回，不落轨迹）
   → ResolveAsync(端点)                                 Providers
   → IModelRuntime.Wrap(client)                       模型交互（超时 / 重试 / 并发 / 用量）
-  → IAgentExecutionControl.CreateGuard(用量来源)                  执行控制（一次 run 一个守卫）
+  → IAgentExecutionControl.CreateGuard(本次 run 用量来源)         执行控制（一次 run 一个守卫；优先读装饰实例自己的累计）
   → IToolExecutionPipeline.Create(client, 预算+守卫+审批者)  工具调用（工具环 + 轨迹采集 + 环内终止 + 审批闸门）
   → ChatClientAgent（工具来自 IToolCatalog）           对话运行时 + 白名单目录（Safety）
   → 用户原文直接进模型（知识检索走 search_knowledge 工具，harness 不暗中拼装）

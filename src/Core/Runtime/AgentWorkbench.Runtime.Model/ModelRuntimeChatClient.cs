@@ -17,17 +17,18 @@ namespace AgentWorkbench.Runtime.Model;
 /// 因此本层 catch 到的异常已带上供应商原始失败信息，重试判据看到的也是同一批异常。
 /// 职责边界：本类只做「约束与度量」，不改写请求 / 响应内容，也不做端点选择（那是 Providers 的事）。
 /// 生命周期：每次 <c>Wrap</c> 都 new 一个本类实例（见 <see cref="ModelRuntimeService.Wrap"/>），
-/// 策略参数来自单例 <see cref="ModelRuntimeOptions"/>，用量汇总到共享的单例 <see cref="ModelUsageMeter"/>。
+/// 策略参数来自单例 <see cref="ModelRuntimeOptions"/>；用量同时记到共享的进程累计器和本实例的累计器。
 /// </remarks>
-internal sealed class ModelRuntimeChatClient : DelegatingChatClient
+internal sealed class ModelRuntimeChatClient : DelegatingChatClient, IModelUsageSource
 {
     // 策略参数（单例共享，构造后只读）：超时 / 重试 / 并发上限。
     private readonly ModelRuntimeOptions _options;
     // 用量累计器（单例共享）：本层只「如实计数」，阈值判定与预算决策不在这里。
     private readonly ModelUsageMeter _meter;
-    // 在途并发闸门；MaxConcurrentRequests <= 0 时为 null（不限流）。
-    // 注意：这是「实例级」信号量，而 Wrap 目前是每次调用各创建一个实例，
-    // 因此当前装配下它不会跨请求限流（详见 README「现状与偏差」）。
+    // 本实例的用量累计器：每个 run 一个实例，预算按这个读数计算，不被别的 run 污染。
+    private readonly ModelUsageMeter _runMeter;
+    // 在途并发闸门；由单例 ModelRuntimeService 创建并注入，跨 run 生效。
+    // MaxConcurrentRequests <= 0 时为 null（不限流）。
     private readonly SemaphoreSlim? _gate;
     // 日志器，由 ModelRuntimeService 经 ILoggerFactory 派生，日志类别即本类。
     private readonly ILogger _logger;
@@ -38,17 +39,23 @@ internal sealed class ModelRuntimeChatClient : DelegatingChatClient
     /// <param name="innerClient">被装饰的真实客户端（Providers 产出的 OpenAI 兼容客户端）。</param>
     /// <param name="options">策略参数；<c>MaxConcurrentRequests</c> 在此决定是否创建闸门。</param>
     /// <param name="meter">用量累计器（跨实例共享）。</param>
+    /// <param name="runMeter">本实例的用量累计器，供一次 run 的预算判定读取。</param>
+    /// <param name="gate">跨实例共享的在途并发闸门；为 <c>null</c> 时不限流。</param>
     /// <param name="logger">日志器。</param>
     public ModelRuntimeChatClient(
-        IChatClient innerClient, ModelRuntimeOptions options, ModelUsageMeter meter, ILogger logger)
+        IChatClient innerClient, ModelRuntimeOptions options, ModelUsageMeter meter,
+        ModelUsageMeter runMeter, SemaphoreSlim? gate, ILogger logger)
         : base(innerClient)
     {
         _options = options;
         _meter = meter;
-        // 只在配置了正数上限时才建闸门；0 表示不限流，用 null 让热路径少一层等待。
-        _gate = options.MaxConcurrentRequests > 0 ? new SemaphoreSlim(options.MaxConcurrentRequests) : null;
+        _runMeter = runMeter;
+        _gate = gate;
         _logger = logger;
     }
+
+    /// <inheritdoc />
+    public ModelUsageSnapshot GetUsage() => _runMeter.Snapshot();
 
     /// <inheritdoc />
     /// <remarks>
@@ -74,10 +81,10 @@ internal sealed class ModelRuntimeChatClient : DelegatingChatClient
             try
             {
                 // 先记请求数再发：每次「实际发出」的请求都计数，重试的各次尝试各计一次。
-                _meter.RecordRequest();
+                RecordRequest();
                 var response = await base.GetResponseAsync(materialized, options, token);
                 // 响应带回的 token 用量累加进账（未上报时 RecordUsage 内部会自动跳过）。
-                _meter.RecordUsage(response.Usage);
+                RecordUsage(response.Usage);
                 _logger.LogInformation(
                     "Model request completed: InputTokens={InputTokens} OutputTokens={OutputTokens} Total={TotalTokens}",
                     response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount, response.Usage?.TotalTokenCount);
@@ -130,7 +137,7 @@ internal sealed class ModelRuntimeChatClient : DelegatingChatClient
                 await _gate.WaitAsync(token);
             try
             {
-                _meter.RecordRequest();
+                RecordRequest();
                 await using var enumerator = base
                     .GetStreamingResponseAsync(materialized, options, token)
                     .GetAsyncEnumerator(token);
@@ -181,7 +188,7 @@ internal sealed class ModelRuntimeChatClient : DelegatingChatClient
             if (!retry)
             {
                 // 正常收流：只有确实吐过增量才记 token 用量（空流 / 未上报记为 0，仅保留请求数）。
-                _meter.RecordUsage(yielded ? usage : null);
+                RecordUsage(yielded ? usage : null);
                 yield break;
             }
 
@@ -250,4 +257,16 @@ internal sealed class ModelRuntimeChatClient : DelegatingChatClient
         ClientResultException { Status: 408 or 429 or >= 500 } => true,
         _ => false,
     };
+
+    private void RecordRequest()
+    {
+        _meter.RecordRequest();
+        _runMeter.RecordRequest();
+    }
+
+    private void RecordUsage(UsageDetails? usage)
+    {
+        _meter.RecordUsage(usage);
+        _runMeter.RecordUsage(usage);
+    }
 }

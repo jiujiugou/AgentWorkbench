@@ -59,6 +59,7 @@ function escrowRow(): EscrowedAction {
 
 function flowRow(): FlowSummary {
   return {
+    chainId: 'chain-run-1',
     flowId: 'hr.department.provision',
     state: 'flow_failed',
     settlementDecision: null,
@@ -131,13 +132,16 @@ describe('托管待处置页', () => {
 describe('链级追溯页', () => {
   it('test_chain_is_index_not_judgement', async () => {
     vi.spyOn(actionsApi, 'flows').mockResolvedValue([flowRow()])
-    vi.spyOn(actionsApi, 'flow').mockResolvedValue(flowDetail())
+    const flowSpy = vi.spyOn(actionsApi, 'flow').mockResolvedValue(flowDetail())
     const wrapper = mount(FlowTraceView, stubs())
     await new Promise((r) => setTimeout(r, 0))
     await wrapper.vm.$nextTick()
 
     expect(wrapper.text()).toContain('这一层只是索引')
     expect(wrapper.text()).toContain('流程号')
+    // 一次运行的身份是链实例号：列表与明细都显示它，详情按它取（同流程第二次运行是另一行）
+    expect(wrapper.text()).toContain('chain-run-1')
+    expect(flowSpy).toHaveBeenCalledWith('chain-run-1')
     // 两步骤都要出现，且顺序由渲染给出
     const keys = wrapper.findAll('.fl-step-key').map((n) => n.text())
     expect(keys).toEqual(['department.create', 'supplier.create'])

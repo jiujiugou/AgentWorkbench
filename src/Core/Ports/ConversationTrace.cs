@@ -86,7 +86,11 @@ public sealed record ConversationActionView(
     string? SubmittedAt,
     IReadOnlyList<ConversationAuditEventView> Events);
 
-/// <summary>审计事件；五字段原样，不在这里做解释。</summary>
+/// <summary>
+/// 审计事件；五字段原样，不在这里做解释。
+/// 末尾两项是归属：发起人 <see cref="Subject"/> 与判定时的依据版本 <see cref="SpecVersion"/>；
+/// 旧历史行没有这两项，为 null。<b>原样搬运，不补默认值</b>。
+/// </summary>
 public sealed record ConversationAuditEventView(
     string Stage,
     string Outcome,
@@ -95,7 +99,9 @@ public sealed record ConversationAuditEventView(
     string? Approver,
     string? Result,
     string? ExternalId,
-    string At);
+    string At,
+    string? Subject,
+    string? SpecVersion);
 
 /// <summary>
 /// 按「哪一次输入」取合并视图的读口。

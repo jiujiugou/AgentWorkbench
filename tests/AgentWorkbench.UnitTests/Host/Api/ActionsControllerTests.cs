@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using System.Text.Json;
 using AgentWorkbench.Ports;
 using AgentWorkbench.Webapi.Action;
@@ -32,7 +32,8 @@ public sealed class ActionsControllerTests
         Mock<IActionRunStore> Store,
         Mock<IActionSubjectProvider> Subjects,
         Mock<IActionHistoryQuery> History,
-        Mock<IActionSet> ActionSet);
+        Mock<IActionSet> ActionSet,
+        Mock<IFlowContinuation> Continuation);
 
     private static Rig Build(
         string? subjectFromPort = "wang",
@@ -47,6 +48,7 @@ public sealed class ActionsControllerTests
         var history = new Mock<IActionHistoryQuery>();
         var actionSet = new Mock<IActionSet>();
         var escrows = new Mock<IEscrowExit>();
+        var continuation = new Mock<IFlowContinuation>();
 
         subjects.SetupGet(s => s.CurrentSubject).Returns(subjectFromPort);
         actionSet.SetupGet(a => a.Name).Returns("ErpActionSet");
@@ -65,10 +67,11 @@ public sealed class ActionsControllerTests
 
         var controller = new ActionsController(
                 service.Object, store.Object, subjects.Object, history.Object,
-                new SingleActionSetResolver(actionSet.Object), escrows.Object)
+                new SingleActionSetResolver(actionSet.Object), escrows.Object,
+                continuation: continuation.Object)
             .InHttp(new ClaimsPrincipal(identity));
 
-        return new Rig(controller, service, store, subjects, history, actionSet);
+        return new Rig(controller, service, store, subjects, history, actionSet, continuation);
     }
 
     /// <summary>当前域里没有这个动作键时的注册表（切域后残留的待办就是这种情况）。</summary>
@@ -175,6 +178,38 @@ public sealed class ActionsControllerTests
         var result = await rig.Controller.Approve("req-1", CancellationToken.None);
 
         Assert.IsType<NotFoundObjectResult>(result);
+        rig.Continuation.Verify(
+            c => c.ContinueAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Approve_批准后触发确定性续跑_服务端自动推进流程()
+    {
+        // 负控点：删掉控制器里的 ContinueAsync 调用 → 批准后链停在本步，续跑相关断言红。
+        var rig = Build();
+        rig.Service
+            .Setup(s => s.ApproveAsync("req-1", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result(ActionStatuses.Succeeded));
+
+        var result = await rig.Controller.Approve("req-1", CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(result);
+        rig.Continuation.Verify(
+            c => c.ContinueAsync("req-1", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Reject_拒绝后触发续跑_让链离开挂起态()
+    {
+        var rig = Build();
+        rig.Service
+            .Setup(s => s.RejectAsync("req-1", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result(ActionStatuses.Rejected));
+
+        await rig.Controller.Reject("req-1", new ActionRejectBody("不同意"), CancellationToken.None);
+
+        rig.Continuation.Verify(
+            c => c.ContinueAsync("req-1", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -232,12 +267,12 @@ public sealed class ActionsControllerTests
             .ReturnsAsync((IReadOnlyList<FlowAuditRecord>)
             [
                 new FlowAuditRecord(
-                    "hr.department.provision", "flow_completed",
+                    "chain-a", "hr.department.provision", "flow_completed",
                     Array.Empty<FlowAuditStep>(), null, "2026-12-15T00:00:00Z"),
             ]);
-        audit.Setup(a => a.LoadAsync("hr.department.provision", It.IsAny<CancellationToken>()))
+        audit.Setup(a => a.LoadAsync("chain-a", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new FlowAuditRecord(
-                "hr.department.provision", "flow_completed",
+                "chain-a", "hr.department.provision", "flow_completed",
                 [
                     new FlowAuditStep(0, "odoo.hr.department.create", "r-0", ActionStatuses.Succeeded, "14", "{}"),
                     new FlowAuditStep(1, "dolibarr.supplierorder.create", "r-1", ActionStatuses.Succeeded, "3", "{}"),
@@ -258,6 +293,7 @@ public sealed class ActionsControllerTests
         var ok = Assert.IsType<OkObjectResult>(result);
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
         var row = doc.RootElement[0];
+        Assert.Equal("chain-a", row.GetProperty("chainId").GetString());
         Assert.Equal("hr.department.provision", row.GetProperty("flowId").GetString());
         Assert.Equal(2, row.GetProperty("stepCount").GetInt32());
     }

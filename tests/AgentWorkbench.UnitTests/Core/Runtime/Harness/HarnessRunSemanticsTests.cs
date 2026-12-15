@@ -60,6 +60,36 @@ public sealed class HarnessRunSemanticsTests
         Assert.True(string.IsNullOrEmpty(result.Text));
     }
 
+    // 负控：把 PrepareRunAsync 里「chatClient is IModelUsageSource」的判断去掉（恒走进程级读数）
+    //       → 守卫拿到的是 SkewedRuntime 的天量旧读数，基线差为 0，本条不会被预算拦下，红。
+    [Fact]
+    public async Task 并发风险下_预算读取本次run的用量而不是进程累计()
+    {
+        // 第一次模型响应就带上 20 token；预算只有 10，工具必须在执行前被拦下。
+        var model = new ScriptedChatClient().ToolCall("Echo").Reply("不该到达");
+        var traces = new RecordingTraces();
+        var fx = Build(
+            model,
+            tools: [Echo()],
+            control: new AgentExecutionControlOptions
+            {
+                MaxIterations = 6,
+                MaxRepeatedToolCalls = 0,
+                MaxTokensPerRun = 10,
+            },
+            traces: traces,
+            runtime: new ScopedUsageRuntime(perCall: 20));
+
+        var result = await fx.Harness.RunAsync(new HarnessRunRequest("s-scoped-budget", "预算"));
+
+        Assert.Equal(AgentRunStatus.BudgetExceeded, result.Status);
+        Assert.Equal(AgentRunCode.BudgetExceeded, result.Code);
+        var blocked = Assert.Single(fx.Pipeline.Last!.Traces);
+        Assert.Equal("Echo", blocked.Name);
+        Assert.Null(blocked.Result);
+        Assert.StartsWith(AgentRunCode.BudgetExceeded, blocked.Error);
+    }
+
     // 负控：去掉 `??` 右边的守卫判定（只用环内 Stop）→ 本条 code 变 null、status 变 succeeded，本条红。
     // 负控：把 `stop?.Status ?? AgentRunStatus.Succeeded` 的左边去掉（恒为 succeeded）→ 本条 status 红。
     [Fact]
@@ -486,7 +516,8 @@ public sealed class HarnessRunSemanticsTests
         IExecutionTraceWriter? traces = null,
         RecordingSessionStore? sessions = null,
         ISessionRunGate? gate = null,
-        IChatClientFactory? factory = null)
+        IChatClientFactory? factory = null,
+        IModelRuntime? runtime = null)
     {
         var memory = new MemoryOptions { SessionEnabled = sessionEnabled };
         var services = new ServiceCollection().AddLogging().BuildServiceProvider();
@@ -512,7 +543,7 @@ public sealed class HarnessRunSemanticsTests
 
         var harness = new AgentHarnessService(
             factory ?? new FixedFactory(model),
-            new PassthroughRuntime(),
+            runtime ?? new PassthroughRuntime(),
             new FixedCatalog(tools ?? []),
             pipeline,
             context,
@@ -624,6 +655,47 @@ public sealed class HarnessRunSemanticsTests
         public IChatClient Wrap(IChatClient innerClient) => innerClient;
 
         public ModelUsageSnapshot GetUsage() => new(0, 0, 0);
+    }
+
+    /// <summary>
+    /// 有「本次 run 专用用量」的运行时：进程级读数故意报天量，若 Harness 退回进程累计，
+    /// 守卫的基线差永远是 0，预算就不会触发——这条装配判据因此能把两条口径分开。
+    /// </summary>
+    private sealed class ScopedUsageRuntime(long perCall) : IModelRuntime
+    {
+        public IChatClient Wrap(IChatClient innerClient) => new ScopedUsageClient(innerClient, perCall);
+
+        public ModelUsageSnapshot GetUsage() => new(999, 999_000, 999_000);
+    }
+
+    private sealed class ScopedUsageClient(IChatClient inner, long perCall) : IChatClient, IModelUsageSource
+    {
+        private long _tokens;
+
+        public ModelUsageSnapshot GetUsage() => new(0, _tokens, 0);
+
+        public async Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var response = await inner.GetResponseAsync(messages, options, cancellationToken);
+            _tokens += perCall;
+            return response;
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await foreach (var update in inner.GetStreamingResponseAsync(messages, options, cancellationToken))
+                yield return update;
+            _tokens += perCall;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null)
+            => inner.GetService(serviceType, serviceKey);
+
+        public void Dispose() => inner.Dispose();
     }
 
     private sealed class FixedCatalog(IReadOnlyList<AITool> tools) : IToolCatalog

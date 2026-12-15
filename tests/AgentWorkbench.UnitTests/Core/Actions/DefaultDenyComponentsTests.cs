@@ -128,7 +128,7 @@ public sealed class DefaultDenyComponentsTests
     }
 
     private static TraceEvent Trace()
-        => TraceEvents.Create(Request(), AuditStages.Schema, "deny", null, null, null);
+        => TraceEvents.Create(Request(), AuditStages.Schema, "deny", null, null, null, null);
 
     private sealed class StubTraceSink : ITraceSink
     {

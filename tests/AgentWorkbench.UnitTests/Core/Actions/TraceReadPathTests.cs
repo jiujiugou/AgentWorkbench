@@ -19,9 +19,11 @@ public sealed class TraceReadPathTests
     private static readonly DateTimeOffset T0 = new(2026, 11, 24, 9, 0, 0, TimeSpan.Zero);
     private static readonly string[] DescendingIds = ["req-new", "req-mid", "req-old"];
 
-    private static TraceEvent Ev(string requestId, string stage, DateTimeOffset at, string? externalId = null)
+    private static TraceEvent Ev(
+        string requestId, string stage, DateTimeOffset at, string? externalId = null, string? subject = "wang")
         => new(
             requestId,
+            subject,
             stage,
             "allow",
             "test.submit",
@@ -29,6 +31,7 @@ public sealed class TraceReadPathTests
             null,
             "stub allow",
             externalId,
+            null,
             at);
 
     [Fact]
@@ -85,6 +88,42 @@ public sealed class TraceReadPathTests
         Assert.Equal(T0, rows[2].At); // 提交时间 = 首次落痕，不是最后一次
         // 内存实现不持结果表：终态一律 null，表示「尚未收口」，不得读成待审批。
         Assert.All(rows, r => Assert.Null(r.Status));
+    }
+
+    [Fact]
+    public async Task T5_列表视图带出发起人_且与审批人是两件事()
+    {
+        // 负控：把 InMemoryTraceStore.RecentAsync 聚合里那句
+        //       g.Select(e => e.Subject).FirstOrDefault(...) 删掉并改成 null →
+        //       下面两条 subject 断言全红。
+        //
+        // 为什么单列一条：T3 只验外部单号，「谁让做的」此前在列表读口零覆盖——
+        // 轨迹里明明写了 subject，聚合却把它丢了，追溯页只剩审批人，六句的第 1 句断了。
+        // 数据刻意让审批人 (approver) 与发起人 (subject) 不同名，杀掉「拿审批人顶替」的突变。
+        var store = new InMemoryTraceStore();
+        await store.WriteAsync(Ev("req-wang", "schema", T0, subject: "wang"), CancellationToken.None);
+        await store.WriteAsync(Ev("req-li", "schema", T0.AddMinutes(1), subject: "li"), CancellationToken.None);
+
+        var rows = await store.RecentAsync(10, CancellationToken.None);
+        var byId = rows.ToDictionary(r => r.RequestId);
+
+        Assert.Equal("wang", byId["req-wang"].Subject);
+        Assert.Equal("li", byId["req-li"].Subject);
+        // 发起人不等于审批人：两条轨迹的 approver 都是 null，却仍有发起人。
+        Assert.All(store.Events, e => Assert.Null(e.Approver));
+    }
+
+    [Fact]
+    public async Task T5b_列表视图在历史行没有发起人时留_null_不猜()
+    {
+        // 负控：把聚合改成「subject 为空就用 approver 或固定值顶上」→ 本条红。
+        // 老库的轨迹行没有 subject 列（EnsureColumn 补列不回填），读回来必须是 null。
+        var store = new InMemoryTraceStore();
+        await store.WriteAsync(Ev("req-legacy", "schema", T0, subject: null), CancellationToken.None);
+
+        var rows = await store.RecentAsync(10, CancellationToken.None);
+
+        Assert.Null(Assert.Single(rows).Subject);
     }
 
     [Fact]

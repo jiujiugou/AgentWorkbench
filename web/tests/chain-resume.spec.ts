@@ -1,9 +1,7 @@
 /**
- * 链续跑：审批完成后点「续跑流程」，必须复用**同一个 clientMessageId** 重发。
- *
- * 为什么单独验：流程请求号按 (会话, clientMessageId, flowId, 步序号) 派生。
- * 换新号就会派生新请求号、被当成一条全新的链从第一步重来——上一轮真跑踩过这个坑。
- * 这里验的是前端 store 把凭据留住并在续跑时原样带上；不是验模型、不是验闸门。
+ * 链续跑已收归服务端（P17）：审批通过后由服务端用链级记录的同一组输入标识自动推进下一步，
+ * 前端不再保留「续跑流程」按钮与复用旧 clientMessageId 重发的路径——
+ * 输入级去重上线后，复用旧编号本身就会被服务端按 duplicate 拒绝。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -42,28 +40,6 @@ vi.mock('element-plus', () => ({
 
 import { useAgentStore } from '@/stores/agent'
 
-function payloadOf(call: number) {
-  return invoke.mock.calls[call]![1] as {
-    conversationId: string | null
-    text: string
-    clientMessageId?: string
-  }
-}
-
-/** 模拟一次 run：收到会话号、run_action_flow 工具结果、终态收尾。 */
-function runEndsWith(flowState: string) {
-  h.handlers['ReceiveConversation']?.({ conversationId: 'c1' })
-  h.handlers['ReceiveTool']?.({
-    messageId: 'm1',
-    iteration: 0,
-    name: 'run_action_flow',
-    arguments: '{"flowId":"hr.department.provision"}',
-    resultPreview: `{"state":"${flowState}","flowId":"hr.department.provision","code":"pending","steps":[]}`,
-    error: null,
-  })
-  h.handlers['ReceiveDone']?.({ messageId: 'm1', conversationId: 'c1', run: null })
-}
-
 beforeEach(() => {
   invoke.mockClear()
   h.handlers = {}
@@ -71,46 +47,28 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-describe('链续跑复用同一次输入凭据', () => {
-  it('停在中途时给出续跑入口，续跑复用同一 clientMessageId 与会话号', async () => {
+describe('链续跑由服务端审批后自动完成', () => {
+  it('前端 store 不再暴露客户端续跑入口', () => {
     const store = useAgentStore()
-
-    await store.send('帮我跑一下新部门开张这个跨系统流程')
-    expect(store.canResume).toBe(false) // 还没跑完，不给入口
-    runEndsWith('suspended')
-
-    expect(store.canResume).toBe(true)
-    const firstId = payloadOf(0).clientMessageId
-    expect(firstId).toBeTruthy()
-
-    await store.resumeLast()
-
-    expect(invoke).toHaveBeenCalledTimes(2)
-    const second = payloadOf(1)
-    expect(second.clientMessageId).toBe(firstId)
-    expect(second.conversationId).toBe('c1')
+    expect('canResume' in store).toBe(false)
+    expect('resumeLast' in store).toBe(false)
   })
 
-  it('链走完后续跑入口消失', async () => {
+  it('流程挂起也不产生额外的续跑请求', async () => {
     const store = useAgentStore()
     await store.send('跑流程')
-    runEndsWith('suspended')
-    expect(store.canResume).toBe(true)
-
-    await store.resumeLast()
-    // 第二次 run 的结果是 completed
+    h.handlers['ReceiveConversation']?.({ conversationId: 'c1' })
     h.handlers['ReceiveTool']?.({
       messageId: 'm1',
       iteration: 0,
       name: 'run_action_flow',
       arguments: '{"flowId":"hr.department.provision"}',
-      resultPreview: '{"state":"completed","flowId":"hr.department.provision","code":"ok","steps":[]}',
+      resultPreview: '{"state":"suspended","flowId":"hr.department.provision","code":"pending","steps":[]}',
       error: null,
     })
     h.handlers['ReceiveDone']?.({ messageId: 'm1', conversationId: 'c1', run: null })
 
-    // 直接看真实行为：最后一次工具结果是 completed，不应再给续跑入口。
-    // 注意 canResume 取的是「最后一条 assistant 消息」的最后一个 run_action_flow 结果。
-    expect(store.canResume).toBe(false)
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(invoke.mock.calls[0]![0]).toBe('Send')
   })
 })

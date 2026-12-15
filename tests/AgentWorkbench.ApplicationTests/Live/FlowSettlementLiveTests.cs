@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using AgentWorkbench.ActionGateway;
 using AgentWorkbench.ActionOrchestration;
 using AgentWorkbench.ActionSettlement;
@@ -109,13 +109,13 @@ public sealed class FlowSettlementLiveTests
             // 编排无状态，靠的就是「同一请求号重放」；这一段也是那句「不要重试挂起」的实测。
             string StepId(int i) => $"live-b4-step-{i}";
 
-            var first = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+            var first = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
             Assert.Equal(FlowStates.Suspended, first.State);
             var firstApproved = await run.ApproveAsync(first.Stopped!.Request.RequestId, "live-probe", default);
             Assert.Equal(ActionStatuses.Succeeded, firstApproved!.Status);
             created = firstApproved;
 
-            var second = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+            var second = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
             Assert.Equal(FlowStates.Suspended, second.State);
             Assert.Equal(DolibarrActionSpecs.OrderCreateKey, second.Stopped!.ActionKey);
 
@@ -123,7 +123,7 @@ public sealed class FlowSettlementLiveTests
             var secondApproved = await run.ApproveAsync(second.Stopped.Request.RequestId, "live-probe", default);
             Assert.Equal(ActionStatuses.Failed, secondApproved!.Status);
 
-            var result = await orchestrator.SubmitAsync(flow, "wang", StepId, default);
+            var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", StepId, default);
 
             // ① 第二步必须是对方明确拒绝，而不是超时/托管。
             Assert.Equal(FlowStates.Failed, result.State);

@@ -1,4 +1,4 @@
-﻿using AgentWorkbench.ActionGateway;
+using AgentWorkbench.ActionGateway;
 using AgentWorkbench.ActionOrchestration;
 using AgentWorkbench.Gitea;
 using AgentWorkbench.Persistence;
@@ -114,7 +114,7 @@ public sealed class GiteaLiveOrchestrationTests
 
             string Id(int i) => $"live-readonly-{Guid.NewGuid():N}-{i}";
             var (orch, _) = NewProcess(connections, set);
-            var result = await orch.SubmitAsync(flow, "wang", Id, CancellationToken.None);
+            var result = await orch.SubmitAsync(flow, "wang", "chain-1", Id, CancellationToken.None);
 
             Assert.Equal(FlowStates.Completed, result.State);
             Assert.Equal(2, result.Completed.Count);

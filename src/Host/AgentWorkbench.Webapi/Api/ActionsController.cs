@@ -28,6 +28,7 @@ public sealed class ActionsController : ControllerBase
     private readonly IEscrowExit _escrows;
     private readonly IFlowAuditStore? _flowAudit;
     private readonly FlowSettlementGate? _settlements;
+    private readonly IFlowContinuation? _continuation;
 
     public ActionsController(
         IActionRunAdmin service,
@@ -37,7 +38,8 @@ public sealed class ActionsController : ControllerBase
         IActionSetResolver resolver,
         IEscrowExit escrows,
         IFlowAuditStore? flowAudit = null,
-        FlowSettlementGate? settlements = null)
+        FlowSettlementGate? settlements = null,
+        IFlowContinuation? continuation = null)
     {
         _service = service;
         _store = store;
@@ -47,6 +49,7 @@ public sealed class ActionsController : ControllerBase
         _escrows = escrows;
         _flowAudit = flowAudit;
         _settlements = settlements;
+        _continuation = continuation;
     }
 
     /// <summary>
@@ -103,8 +106,9 @@ public sealed class ActionsController : ControllerBase
     }
 
     /// <summary>
-    /// 链目录：有哪几条跨系统链、各走到哪一步。只读，细节走 <c>flows/{flowId}</c>。
-    /// 与动作历史的区别：这里按流程号聚合，回答「那条多步链成没成、怎么收的场」。
+    /// 链目录：有哪几次跨系统流程运行、各走到哪一步。只读，细节走 <c>flows/{chainId}</c>。
+    /// 与动作历史的区别：这里按一次运行聚合（chainId），flowId 只表示「哪种业务」；
+    /// 同一条流程跑两次会列出两行，各自带自己的步骤与收场决定。
     /// </summary>
     [HttpGet("flows")]
     [Authorize(Roles = "owner")]
@@ -117,9 +121,10 @@ public sealed class ActionsController : ControllerBase
         {
             // 列表查询只取头部、不带步骤（避免把每条链的步骤全查出来），
             // 但目录要显示步数：逐条取详情数真实步骤，不能拿空 Steps 的长度冒充 0。
-            var detail = await _flowAudit.LoadAsync(r.FlowId, cancellationToken);
+            var detail = await _flowAudit.LoadAsync(r.ChainId, cancellationToken);
             rows.Add(new
             {
+                chainId = r.ChainId,
                 flowId = r.FlowId,
                 state = r.State,
                 settlementDecision = r.SettlementDecision,
@@ -206,19 +211,33 @@ public sealed class ActionsController : ControllerBase
         return Ok(rows);
     }
 
-    /// <summary>人工同意。审批人取当前登录用户的显示名，不信请求体；仅 owner 角色可批。</summary>
+    /// <summary>
+    /// 人工同意。审批人取当前登录用户的显示名，不信请求体；仅 owner 角色可批。
+    /// <para>
+    /// 若这一单是某条挂起流程的待审步骤，批准后由服务端确定性续跑：用链级记录的同一组
+    /// 输入标识重建请求号并驱动编排推进下一步，不需要前端点按钮、也不需要模型再说话（P17）。
+    /// 续跑在审批结果落库之后，返回体仍是这一单的终态。
+    /// </para>
+    /// </summary>
     [HttpPost("{requestId}/approve")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> Approve(string requestId, CancellationToken cancellationToken)
     {
         var approver = User.DisplayName() ?? User.UserId() ?? "unknown";
         var result = await _service.ApproveAsync(requestId, approver, cancellationToken);
-        return result is null
-            ? NotFound(new { code = "not_pending", requestId })
-            : Ok(ToDto(result));
+        if (result is null)
+            return NotFound(new { code = "not_pending", requestId });
+
+        if (_continuation is not null)
+            await _continuation.ContinueAsync(requestId, cancellationToken);
+
+        return Ok(ToDto(result));
     }
 
-    /// <summary>人工拒绝：零外部调用，直接进终态；仅 owner 角色可拒。</summary>
+    /// <summary>
+    /// 人工拒绝：零外部调用，直接进终态；仅 owner 角色可拒。
+    /// 若是流程步骤，续跑把这条拒绝态回放给编排，链级记录随之落到 failed（不是一直挂在 suspended）。
+    /// </summary>
     [HttpPost("{requestId}/reject")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> Reject(
@@ -230,9 +249,13 @@ public sealed class ActionsController : ControllerBase
             requestId,
             string.IsNullOrWhiteSpace(body?.Reason) ? "rejected by human" : body!.Reason!,
             cancellationToken);
-        return result is null
-            ? NotFound(new { code = "not_pending", requestId })
-            : Ok(ToDto(result));
+        if (result is null)
+            return NotFound(new { code = "not_pending", requestId });
+
+        if (_continuation is not null)
+            await _continuation.ContinueAsync(requestId, cancellationToken);
+
+        return Ok(ToDto(result));
     }
 
     /// <summary>
@@ -270,18 +293,19 @@ public sealed class ActionsController : ControllerBase
     }
 
     /// <summary>
-    /// 链级审计（P03）：按流程号取回一条跨系统链走过的步骤与终态。
+    /// 链级审计（P03/P16）：按链实例号取回一次跨系统运行走过的步骤与终态。
     /// <para>只读索引——不启动 run、不执行动作、也不作为任何执行判据；每一步的五字段仍按 requestId 走 /{requestId}/audit。</para>
     /// </summary>
-    [HttpGet("flows/{flowId}")]
+    [HttpGet("flows/{chainId}")]
     [Authorize(Roles = "owner")]
-    public async Task<IActionResult> Flow(string flowId, CancellationToken cancellationToken)
+    public async Task<IActionResult> Flow(string chainId, CancellationToken cancellationToken)
     {
-        var record = _flowAudit is null ? null : await _flowAudit.LoadAsync(flowId, cancellationToken);
+        var record = _flowAudit is null ? null : await _flowAudit.LoadAsync(chainId, cancellationToken);
         return record is null
-            ? NotFound(new { code = FlowSettlementGate.FlowNotFound, flowId })
+            ? NotFound(new { code = FlowSettlementGate.FlowNotFound, chainId })
             : Ok(new
             {
+                chainId = record.ChainId,
                 flowId = record.FlowId,
                 state = record.State,
                 settlementDecision = record.SettlementDecision,
@@ -300,25 +324,26 @@ public sealed class ActionsController : ControllerBase
     /// <summary>
     /// 发起一次收场（P01）。仅 owner；主体来自登录态，不接受请求体提供的名字。
     /// 补偿仍作为独立动作走五道闸，可能挂起等审批——这里只是发起，不替人点头。
-    /// 重复发起以 (flowId, 收场类型) 派生稳定请求号，动作闸的幂等保证只一条补偿。
+    /// 重复发起以 (chainId, 收场类型) 派生稳定请求号，动作闸的幂等保证只一条补偿。
     /// </summary>
-    [HttpPost("flows/{flowId}/settle")]
+    [HttpPost("flows/{chainId}/settle")]
     [Authorize(Roles = "owner")]
-    public async Task<IActionResult> SettleFlow(string flowId, CancellationToken cancellationToken)
+    public async Task<IActionResult> SettleFlow(string chainId, CancellationToken cancellationToken)
     {
         if (_settlements is null)
-            return NotFound(new { code = FlowSettlementGate.FlowNotFound, flowId });
+            return NotFound(new { code = FlowSettlementGate.FlowNotFound, chainId });
         var (_, userId) = User.Owner();
         var subject = _subjects.CurrentSubject ?? userId;
         var result = await _settlements.SettleAsync(
-            flowId, subject, kind => $"settle::{flowId}::{kind}", cancellationToken);
+            chainId, subject, kind => $"settle::{chainId}::{kind}", cancellationToken);
 
         return result.RejectionCode switch
         {
-            FlowSettlementGate.FlowNotFound => NotFound(new { code = result.RejectionCode, flowId }),
+            FlowSettlementGate.FlowNotFound => NotFound(new { code = result.RejectionCode, chainId }),
             FlowSettlementGate.Forbidden => Forbid(),
             _ => Ok(new
             {
+                chainId,
                 flowId = result.Settled!.FlowId,
                 decision = result.Settled.Decision,
                 reason = result.Settled.Reason,

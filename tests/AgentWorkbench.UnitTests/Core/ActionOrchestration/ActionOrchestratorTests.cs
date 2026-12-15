@@ -30,7 +30,7 @@ public sealed class ActionOrchestratorTests
             new FlowStep("a.finish", h => Json($$"""{"from":"{{h.ExternalId}}"}""")),
         ]);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"r{i}", default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"r{i}", default);
 
         Assert.Equal(FlowStates.Completed, result.State);
         Assert.Equal("flow-1", result.FlowId);
@@ -68,7 +68,7 @@ public sealed class ActionOrchestratorTests
             new FlowStep("claim.pay", h => Json($$"""{"claim_no":"{{h.ExternalId}}","payee":"wang"}""")),
         ]);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"claim-{i}", default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"claim-{i}", default);
 
         Assert.Equal(FlowStates.Completed, result.State);
         Assert.Equal(["claim.create", "claim.approve", "claim.pay"],
@@ -93,7 +93,7 @@ public sealed class ActionOrchestratorTests
             new FlowStep("a.after", _ => Json("{}")),
         ]);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"r{i}", default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"r{i}", default);
 
         Assert.Equal(FlowStates.Suspended, result.State);
         Assert.Equal(2, gate.Requests.Count);            // 第三步没提交
@@ -117,7 +117,7 @@ public sealed class ActionOrchestratorTests
             new FlowStep("a.compensation-like", _ => Json("{}")), // 名字含补偿意味，编排也不许自动调
         ]);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"r{i}", default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"r{i}", default);
 
         Assert.Equal(FlowStates.Failed, result.State);
         Assert.Equal(2, gate.Requests.Count);            // 第三步（类似补偿的动作）没被自动调用
@@ -145,12 +145,12 @@ public sealed class ActionOrchestratorTests
         ]);
         string Id(int i) => $"r{i}";
 
-        var first = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var first = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
         Assert.Equal(FlowStates.Suspended, first.State);
 
         // 模拟动作闸在恢复时的行为：r0 幂等回放（外部零新增单），r1 批后成功，r2 首次执行。
         gate.Enqueue(Replay("r0", "EXT-A"), Success("r1", "EXT-B"), Success("r2", "EXT-C"));
-        var resumed = await orchestrator.SubmitAsync(flow, "wang", Id, default);
+        var resumed = await orchestrator.SubmitAsync(flow, "wang", "chain-1", Id, default);
 
         Assert.Equal(FlowStates.Completed, resumed.State);
         Assert.Equal(3, resumed.Completed.Count);
@@ -174,7 +174,7 @@ public sealed class ActionOrchestratorTests
             new FlowStep("a.two", _ => Json("{}")),
         ]);
 
-        await orchestrator.SubmitAsync(flow, "wang", i => $"host-7-{i}", default);
+        await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"host-7-{i}", default);
 
         Assert.Equal(["host-7-0", "host-7-1"], gate.Requests.Select(r => r.RequestId));
         // 幂等键与请求号同源——交给动作闸判重，不是随机数。
@@ -223,7 +223,7 @@ public sealed class ActionOrchestratorTests
             new FlowStep("a.after", _ => Json("{}")),
         ]);
 
-        var result = await orchestrator.SubmitAsync(flow, "wang", i => $"r{i}", default);
+        var result = await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"r{i}", default);
 
         Assert.Equal(FlowStates.Failed, result.State);
         Assert.Equal(2, gate.Requests.Count);                 // 第三步没提交
@@ -265,7 +265,7 @@ public sealed class ActionOrchestratorTests
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            async () => await orchestrator.SubmitAsync(flow, "wang", i => $"r{i}", cts.Token));
+            async () => await orchestrator.SubmitAsync(flow, "wang", "chain-1", i => $"r{i}", cts.Token));
 
         Assert.Empty(gate.Requests);
     }

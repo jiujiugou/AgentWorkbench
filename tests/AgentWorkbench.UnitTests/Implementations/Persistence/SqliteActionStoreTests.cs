@@ -398,6 +398,34 @@ public sealed class SqliteActionStoreTests
         finally { cleanup(); }
     }
 
+    [Fact]
+    public async Task 列表视图从落库轨迹带出发起人_不被审批人顶替()
+    {
+        // 负控：把 SqliteTraceStore.RecentAsync 聚合投影里的
+        //       Subject = g.Max(x => x.Subject) 改成 null → 下面两条断言红。
+        // 真库路径：subject 写进 action_trace.subject 后必须能从列表读口取回；
+        // 第二单的审批人故意与发起人不同名，杀掉「拿 approver 顶替 subject」的突变。
+        var (connections, cleanup) = NewDatabase();
+        try
+        {
+            var trace = new SqliteTraceStore(connections);
+            var at = new DateTimeOffset(2026, 12, 15, 9, 0, 0, TimeSpan.Zero);
+            await trace.WriteAsync(new TraceEvent(
+                "r-subject", "wang", "schema", "allow", "test.submit", "{}",
+                null, "stub", null, null, at), CancellationToken.None);
+            await trace.WriteAsync(new TraceEvent(
+                "r-approver", "li", "approval", "allow", "test.submit", "{}",
+                "车间主任·李", "stub", null, null, at.AddMinutes(1)), CancellationToken.None);
+
+            var rows = await trace.RecentAsync(10, CancellationToken.None);
+            var byId = rows.ToDictionary(r => r.RequestId);
+
+            Assert.Equal("wang", byId["r-subject"].Subject);
+            Assert.Equal("li", byId["r-approver"].Subject);
+        }
+        finally { cleanup(); }
+    }
+
     private static void Exec(IDbConnectionFactory connections, string sql)
     {
         using var connection = connections.Create();

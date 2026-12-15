@@ -59,6 +59,8 @@ public sealed class InMemoryTraceStore : ITraceSink, IAuditQuery, IActionHistory
     /// 列表视图。内存实现<b>不持有结果表</b>，因此 <c>Status</c> / <c>Code</c> 一律为 null
     /// （只表示「尚未收口」，不代表待审批）——终态以 SQLite 实现为准。
     /// <c>ExternalId</c> 可从轨迹里取到（执行那一格写过），用于本地演练时仍能看到外部单号。
+    /// <c>Subject</c> 同样从轨迹取：同一单的每条轨迹都带着同一个发起人，取非空的首个；
+    /// 全为 null 时保持 null，不猜、不拿审批人替代。
     /// </summary>
     public ValueTask<IReadOnlyList<ActionSummary>> RecentAsync(int limit, CancellationToken ct)
     {
@@ -70,6 +72,7 @@ public sealed class InMemoryTraceStore : ITraceSink, IAuditQuery, IActionHistory
                 .Select(g => new ActionSummary(
                     g.Key,
                     g.OrderBy(e => e.At).First().Intent,
+                    g.Select(e => e.Subject).FirstOrDefault(s => !string.IsNullOrEmpty(s)),
                     g.Min(e => e.At),
                     Status: null,
                     Code: null,

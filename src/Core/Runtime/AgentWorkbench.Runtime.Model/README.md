@@ -1,6 +1,6 @@
 # AgentWorkbench.ModelRuntime
 
-- **适用侧**：底座 ｜ **寿命**：现状（就近维护） ｜ **最后校准**：2026-11-21
+- **适用侧**：底座 ｜ **寿命**：现状（就近维护） ｜ **最后校准**：2026-12-15
 
 模型交互模块（功能域 1）：把「一次模型调用」收敛成统一语义 —— 单次请求超时、网络错误重试、
 在途并发闸门、用量统计。**供应商协议差异由 `Providers` 消化**，本模块只关心「一次调用怎么被约束和度量」。
@@ -13,11 +13,11 @@
 | 单次请求超时 | `RequestTimeoutSeconds`（0 = 不限）→ 超时抛 `TimeoutException`；与 run 级超时（`ExecutionControl` 的 `AgentRunTimeoutException`）可区分 | `ModelRuntimeChatClient.cs` |
 | 瞬时错误重试 | 仅连接类错误（`HttpRequestException` / `IOException` / `SocketException`）与 408 / 429 / 5xx；指数退避 `RetryBaseDelayMilliseconds × 2^(n-1)`，上限 `MaxRetries`；非瞬时错误一次都不重试 | `ModelRuntimeChatClient.cs` |
 | 流式重试语义 | 流式请求只在「尚未吐出任何增量」时重试，避免把半截回答重复一遍 | `ModelRuntimeChatClient.cs` |
-| 在途并发闸门 | `MaxConcurrentRequests`（0 = 不限），覆盖流式请求的整个生命周期 | `ModelRuntimeChatClient.cs` |
-| 用量统计 | 请求数（每次**实际发出**的请求，重试尝试各计一次）+ 输入 / 输出 token；经 `GetUsage()` 读快照 | `ModelUsageMeter.cs` |
+| 在途并发闸门 | `MaxConcurrentRequests`（0 = 不限），由单例服务持有并跨装饰实例共享，覆盖流式请求的整个生命周期 | `ModelRuntimeService.cs` + `ModelRuntimeChatClient.cs` |
+| 用量统计 | 请求数（每次**实际发出**的请求，重试尝试各计一次）+ 输入 / 输出 token；进程总量经 `IModelRuntime.GetUsage()` 读，本次 run 经 `IModelUsageSource.GetUsage()` 读 | `ModelUsageMeter.cs` |
 | 模块自注册 | `AddNitroModelRuntime` | `ModelRuntimeServiceCollectionExtensions.cs` |
 
-扩展点 / 契约：`IModelRuntime.Wrap`、`IModelRuntime.GetUsage`。
+扩展点 / 契约：`IModelRuntime.Wrap`、`IModelRuntime.GetUsage`、`IModelUsageSource.GetUsage`。
 
 ## 框架提供 vs 自研
 
@@ -46,9 +46,7 @@ Shared。
 
 现状与偏差（下列与上面「负责的功能」不一致，尚未修复）
 
-- 并发闸门实际失效：Wrap 在各调用方都是「每请求调一次」，而 SemaphoreSlim 是 ModelRuntimeChatClient 的实例字段 → 每个请求各自拿满许可，跨请求永不阻塞。要生效需把闸门提到单例层，或缓存包装结果。现有单测 Wrap_IsIdempotent 之所以绿，是因为测试内手动 wrap 两次，生产路径每次 inner client 都不同，幂等分支不会走到。
 - 单次请求超时默认关闭：RequestTimeoutSeconds 默认 0，且 appsettings.json 中没有 Harness:ModelRuntime 节。实际兜底只剩 ExecutionControl 的 run 级 30s（仅 Harness 路径），Conversation 直连路径没有兜底。
-- 流式重试无测试：现有单测四条全在非流式路径上，「流式只在零增量时重试」属未验证声明。
 - 错误分类绑在 OpenAI SDK 类型上：IsTransient 认 ClientResultException（System.ClientModel），与「供应商差异由 Providers 消化」的声明相冲突；接入非 OpenAI 兼容适配器后该判断会静默失效，退化为一律不重试。
 - 供应商若不回传 UsageContent，流式 token 计数为 0（只记请求数）——这是口径如此，不是缺陷，但度量报表需按此解读。
 -->

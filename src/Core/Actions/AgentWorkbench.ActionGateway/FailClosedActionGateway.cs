@@ -57,13 +57,13 @@ public sealed class FailClosedActionGateway : IActionGateway
         var spec = await _specs.FindAsync(request.ActionKey, ct);
         if (spec is null)
         {
-            await TraceAsync(request, AuditStages.Schema, "deny", ActionRejectionCodes.SpecNotFound, null, ct);
+            await TraceAsync(request, AuditStages.Schema, "deny", ActionRejectionCodes.SpecNotFound, null, null, ct);
             return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.SpecNotFound), false);
         }
 
         // 道 1：Schema
         var schema = await _schema.ValidateAsync(spec, request, ct);
-        if (!await TraceAsync(request, AuditStages.Schema, schema.Valid ? "allow" : "deny", schema.Reason, null, ct))
+        if (!await TraceAsync(request, AuditStages.Schema, schema.Valid ? "allow" : "deny", schema.Reason, null, spec.Version, ct))
             return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed), false);
         if (!schema.Valid)
             return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.SchemaInvalid), false);
@@ -71,14 +71,14 @@ public sealed class FailClosedActionGateway : IActionGateway
         // 道 2：唯一 PDP
         var permission = await _permissions.QueryAsync(
             new PermissionQuery(request.Subject, request.ActionKey, spec.ActionKey), ct);
-        if (!await TraceAsync(request, AuditStages.Permission, permission.Allow ? "allow" : "deny", permission.Reason, null, ct))
+        if (!await TraceAsync(request, AuditStages.Permission, permission.Allow ? "allow" : "deny", permission.Reason, null, spec.Version, ct))
             return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed), false);
         if (!permission.Allow)
             return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.PermissionDenied), false);
 
         // 道 3：动作域注入的业务判据
         var rule = await _rules.EvaluateAsync(request, ct);
-        if (!await TraceAsync(request, AuditStages.BusinessRule, rule.Allow ? "allow" : "deny", rule.Reason, null, ct))
+        if (!await TraceAsync(request, AuditStages.BusinessRule, rule.Allow ? "allow" : "deny", rule.Reason, null, spec.Version, ct))
             return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed), false);
         if (!rule.Allow)
             return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.BusinessRuleDenied), false);
@@ -91,7 +91,7 @@ public sealed class FailClosedActionGateway : IActionGateway
             if (_policy is null)
             {
                 if (!await TraceAsync(request, AuditStages.Policy, "deny",
-                        $"{PolicyOutcomes.Unavailable}: policy gate not wired", null, ct))
+                        $"{PolicyOutcomes.Unavailable}: policy gate not wired", null, spec.Version, ct))
                     return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed), false);
                 return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.PolicyUnavailable), false);
             }
@@ -104,10 +104,12 @@ public sealed class FailClosedActionGateway : IActionGateway
                 PolicyOutcomes.Weak => "escalate",
                 _ => "deny",
             };
+            // 引用不只是「文件#序号」：文档有内容哈希时一并带上（@sha256），
+            // 否则制度改版后无法说明这一单当时引的是哪一版。
             var detail = policy.Citations is { Count: > 0 }
-                ? $"{policy.Outcome};{policy.Reason};{string.Join("|", policy.Citations.Select(c => $"{c.FileName}#{c.Ordinal}"))}"
+                ? $"{policy.Outcome};{policy.Reason};{string.Join("|", policy.Citations.Select(Cite))}"
                 : $"{policy.Outcome};{policy.Reason}";
-            if (!await TraceAsync(request, AuditStages.Policy, outcome, detail, null, ct))
+            if (!await TraceAsync(request, AuditStages.Policy, outcome, detail, null, spec.Version, ct))
                 return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed), false);
 
             switch (policy.Outcome)
@@ -127,12 +129,12 @@ public sealed class FailClosedActionGateway : IActionGateway
         }
         else
         {
-            if (!await TraceAsync(request, AuditStages.Policy, "skip", "no basis declared", null, ct))
+            if (!await TraceAsync(request, AuditStages.Policy, "skip", "no basis declared", null, spec.Version, ct))
                 return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed), false);
         }
 
         // 道 5：审计落痕本身必须成功
-        if (!await TraceAsync(request, AuditStages.Audit, "written", "gateway passed", null, ct))
+        if (!await TraceAsync(request, AuditStages.Audit, "written", "gateway passed", null, spec.Version, ct))
             return (ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed), false);
 
         return (new ActionResult(
@@ -144,6 +146,15 @@ public sealed class FailClosedActionGateway : IActionGateway
             ActionResults.Empty), escalated);
     }
 
+    /// <summary>
+    /// 引用串：文件名#片段序号；有内容版本（文档 sha256）时追加 <c>@hash</c>。
+    /// 没有版本的不补占位符——旧域手写引用本来就没有版本，空就是不知道。
+    /// </summary>
+    private static string Cite(EvidenceRef citation)
+        => string.IsNullOrEmpty(citation.DocumentSha256)
+            ? $"{citation.FileName}#{citation.Ordinal}"
+            : $"{citation.FileName}#{citation.Ordinal}@{citation.DocumentSha256}";
+
     /// <summary>写一条阶段轨迹；写入失败返回 false，调用方必须据此拒绝，不得静默放行。</summary>
     private async ValueTask<bool> TraceAsync(
         ActionRequest request,
@@ -151,9 +162,10 @@ public sealed class FailClosedActionGateway : IActionGateway
         string outcome,
         string? result,
         string? approver,
+        string? specVersion,
         CancellationToken ct)
     {
-        var trace = TraceEvents.Create(request, stage, outcome, result, approver, null);
+        var trace = TraceEvents.Create(request, stage, outcome, result, approver, null, specVersion);
         var write = await _trace.WriteAsync(trace, ct);
         return write.Written;
     }

@@ -213,8 +213,9 @@ public sealed class RunRecoveryService
         string? externalId,
         CancellationToken ct)
     {
+        var specVersion = await _runs.FindSpecVersionAsync(request.ActionKey, ct);
         var written = await _trace.WriteAsync(
-            TraceEvents.Create(request, stage, outcome, result, null, externalId), ct);
+            TraceEvents.Create(request, stage, outcome, result, null, externalId, specVersion), ct);
         return written.Written;
     }
 }

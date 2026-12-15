@@ -2,6 +2,7 @@ using AgentWorkbench.Runtime.Model;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace AgentWorkbench.UnitTests.Core.Runtime.Model;
@@ -62,12 +63,79 @@ public sealed class ModelRuntimeServiceTests
         Assert.Equal(2, runtime.GetUsage().Requests);
     }
 
-    private static ModelRuntimeService Create(ModelUsageMeter meter)
+    // 负控：把每个装饰实例改为共用一个 ModelUsageMeter（而不是各自 new 一个）→ 本条红。
+    [Fact]
+    public async Task 每次包装的本次用量彼此独立_进程总量仍汇总()
+    {
+        var runtime = Create(new ModelUsageMeter());
+        var first = runtime.Wrap(Ok());
+        var second = runtime.Wrap(Ok());
+
+        await first.GetResponseAsync([new ChatMessage(ChatRole.User, "a")]);
+
+        Assert.Equal(1, ((IModelUsageSource)first).GetUsage().Requests);
+        Assert.Equal(0, ((IModelUsageSource)second).GetUsage().Requests);
+        Assert.Equal(1, runtime.GetUsage().Requests);
+
+        await second.GetResponseAsync([new ChatMessage(ChatRole.User, "b")]);
+
+        Assert.Equal(1, ((IModelUsageSource)first).GetUsage().Requests);
+        Assert.Equal(1, ((IModelUsageSource)second).GetUsage().Requests);
+        Assert.Equal(2, runtime.GetUsage().Requests);
+    }
+
+    // 负控：把闸门改回每个装饰实例各建一个 → 第二个包装的请求不会等第一个释放，本条红。
+    [Fact]
+    public async Task 不同包装的请求仍共用同一个并发闸门()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        var maxActive = 0;
+        var sync = new object();
+
+        var inner = new BlockingClient(async _ =>
+        {
+            lock (sync)
+            {
+                active++;
+                maxActive = Math.Max(maxActive, active);
+            }
+
+            entered.TrySetResult();
+            await release.Task;
+            lock (sync)
+                active--;
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok"))
+            {
+                Usage = new UsageDetails { InputTokenCount = 1, OutputTokenCount = 1 },
+            };
+        });
+
+        var runtime = Create(new ModelUsageMeter(), maxConcurrentRequests: 1);
+        var first = runtime.Wrap(inner);
+        var second = runtime.Wrap(inner);
+
+        var firstCall = first.GetResponseAsync([new ChatMessage(ChatRole.User, "a")]);
+        await entered.Task;
+        var secondCall = second.GetResponseAsync([new ChatMessage(ChatRole.User, "b")]);
+        await Task.Delay(100);
+
+        Assert.Equal(1, maxActive);
+
+        release.SetResult();
+        await Task.WhenAll(firstCall, secondCall);
+
+        Assert.Equal(1, maxActive);
+    }
+
+    private static ModelRuntimeService Create(ModelUsageMeter meter, int maxConcurrentRequests = 0)
         => new(
             Options.Create(new ModelRuntimeOptions
             {
                 MaxRetries = 0,
                 RetryBaseDelayMilliseconds = 1,
+                MaxConcurrentRequests = maxConcurrentRequests,
             }),
             meter,
             NullLoggerFactory.Instance,
@@ -87,6 +155,26 @@ public sealed class ModelRuntimeServiceTests
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("本用例不该走流式路径。");
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class BlockingClient(
+        Func<CancellationToken, Task<ChatResponse>> handler) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+            => handler(cancellationToken);
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("本用例不该走流式路径。");
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;

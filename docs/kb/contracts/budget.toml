@@ -127,5 +127,14 @@ statement = "并发 run 的 token 口径按 run 隔离，不把别的 run 的花
 impl_path = "src/Core/Runtime/AgentWorkbench.Runtime.ExecutionControl/AgentRunGuard.cs"
 impl_symbols = ["DetectBudgetOverage"]
 [[contract.evidence]]
-kind = "gap"
-reason = "读数依赖进程级 IAgentUsageSource；构造时取基线只在串行下成立。并发下口径失真，没有隔离实现也没有判据"
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Model/ModelRuntimeServiceTests.cs"
+cases = ["每次包装的本次用量彼此独立_进程总量仍汇总"]
+strength = "装配层：同一运行时包装出的两个客户端各自累计，互不串；进程总量仍汇总两次调用"
+mutation = "把每次 Wrap 的专用计量器改成共用同一个 → 第二个包装也能读到第一次的用量，本条红"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Core/Runtime/Harness/HarnessRunSemanticsTests.cs"
+cases = ["并发风险下_预算读取本次run的用量而不是进程累计"]
+strength = "消费层：运行时进程读数故意报天量，Harness 仍按本次 run 的专用读数触发 budget_exceeded；证明预算没有退回进程累计"
+mutation = "去掉 Harness 对 IModelUsageSource 的判断、改回 RuntimeUsageSource → 基线差为 0，预算不触发，本条红"

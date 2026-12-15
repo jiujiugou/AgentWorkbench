@@ -6,6 +6,10 @@ public sealed record RetrievalHit
     public long ChunkId { get; init; }
     public string DocumentId { get; init; } = string.Empty;
     public string FileName { get; init; } = string.Empty;
+
+    /// <summary>来源文档的内容版本（<c>documents.sha256</c>）；引用带不上版本时留 null。</summary>
+    public string? DocumentSha256 { get; init; }
+
     public int Seq { get; init; }
     public string? Heading { get; init; }
     public int PageFrom { get; init; }

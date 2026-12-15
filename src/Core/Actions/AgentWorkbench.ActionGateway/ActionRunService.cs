@@ -103,14 +103,14 @@ public sealed class ActionRunService : IActionRunAdmin
             var decision = await set.Approvals.RequestAsync(request, ct);
             if (!decision.Approved)
             {
-                await WriteAsync(request, "approval", "deny", decision.Reason, null, null, ct);
+                await WriteAsync(request, "approval", "deny", decision.Reason, null, null, spec.Version, ct);
                 return ActionResults.Reject(request.RequestId, ActionRejectionCodes.ApprovalDenied);
             }
 
             approver = decision.Approver;
             // 审计写不进去就不执行：副作用还没发生，此时拒绝是安全的。
             // 反过来——执行了却没有审批记录——事后无法回答「谁批的」，而这正是审批存在的理由。
-            if (!await WriteAsync(request, "approval", "allow", decision.Reason, approver, null, ct))
+            if (!await WriteAsync(request, "approval", "allow", decision.Reason, approver, null, spec.Version, ct))
                 return ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed);
 
             await _store.ResumeAsync(request.RequestId, ct);
@@ -148,7 +148,7 @@ public sealed class ActionRunService : IActionRunAdmin
             ct);
         if (!await WriteAsync(request, "approval", "pending",
                 blocked.PolicyEscalated ? "policy weak; waiting for human approval" : "waiting for human approval",
-                null, null, ct))
+                null, null, spec.Version, ct))
         {
             // 撤销挂起：留一条没有审计的待办，等于让人去批一件查不到来历的事。
             await _store.ResumeAsync(request.RequestId, ct);
@@ -188,7 +188,8 @@ public sealed class ActionRunService : IActionRunAdmin
         {
             // 挂起期间该域被移出装配（配置改了）：不能假装成功，也不能凭空执行。
             // 与拒绝收口同序——先落终态再出队列，宁可留幽灵待办也不丢结果。
-            await WriteAsync(request, "approval", "deny", rejected.Code, approver, null, ct);
+            await WriteAsync(request, "approval", "deny", rejected.Code, approver, null,
+                await FindSpecVersionAsync(request.ActionKey, ct), ct);
             await _store.SaveResultAsync(rejected, ct);
             await _store.ResumeAsync(requestId, ct);
             return rejected;
@@ -199,7 +200,8 @@ public sealed class ActionRunService : IActionRunAdmin
         var blocked = await GateAsync(set!, request, ct, weakAllowedByHuman: true);
         if (blocked.Blocked is not null)
         {
-            await WriteAsync(request, "approval", "deny", blocked.Blocked.Code, approver, null, ct);
+            await WriteAsync(request, "approval", "deny", blocked.Blocked.Code, approver, null,
+                await FindSpecVersionAsync(request.ActionKey, ct), ct);
             await _store.SaveResultAsync(blocked.Blocked, ct);
             await _store.ResumeAsync(requestId, ct);
             return blocked.Blocked;
@@ -211,7 +213,7 @@ public sealed class ActionRunService : IActionRunAdmin
 
         // 顺序与上面两处一致：先留痕，再出队，最后执行。写不进去时待办留在原地，
         // 人可以再批一次——此时这一单还没碰外部系统，重批不会造成第二次副作用。
-        if (!await WriteAsync(request, "approval", "allow", "approved by human", approver, null, ct))
+        if (!await WriteAsync(request, "approval", "allow", "approved by human", approver, null, spec.Version, ct))
             return ActionResults.Reject(request.RequestId, ActionRejectionCodes.AuditWriteFailed);
 
         await _store.ResumeAsync(requestId, ct);
@@ -311,7 +313,8 @@ public sealed class ActionRunService : IActionRunAdmin
         if (request is null)
             return null;
 
-        await WriteAsync(request, "approval", "deny", reason, null, null, ct);
+        await WriteAsync(request, "approval", "deny", reason, null, null,
+            await FindSpecVersionAsync(request.ActionKey, ct), ct);
         var result = ActionResults.Reject(requestId, ActionRejectionCodes.ApprovalDenied);
         await _store.SaveResultAsync(result, ct);
         // 收口后离开待办队列。顺序放在落库之后：宁可留一条幽灵待办（再批会被幂等回放挡住），
@@ -324,6 +327,20 @@ public sealed class ActionRunService : IActionRunAdmin
         => _audit is null
             ? ValueTask.FromResult<IReadOnlyList<TraceEvent>>(Array.Empty<TraceEvent>())
             : _audit.AuditTrailAsync(requestId, ct);
+
+    /// <summary>
+    /// 按动作键查当前装配域里的规格版本；域或规格已下线时返回 null——不猜版本号。
+    /// 给拿不到规格实例、但要在轨迹上补「依据版本」的调用方用（审批拒绝、崩溃扫尾）。
+    /// </summary>
+    public async ValueTask<string?> FindSpecVersionAsync(string actionKey, CancellationToken ct)
+    {
+        var set = _resolver.Resolve(actionKey);
+        if (set is null)
+            return null;
+
+        var spec = await set.Specs.FindAsync(actionKey, ct);
+        return spec?.Version;
+    }
 
     /// <summary>待办详情：只解码已挂起的输入快照，不解读业务字段含义。</summary>
     public ValueTask<ActionRequest?> LoadPendingRequestAsync(string requestId, CancellationToken ct)
@@ -419,7 +436,8 @@ public sealed class ActionRunService : IActionRunAdmin
             var (image, rejection) = await ReadBeforeImageAsync(set, spec, request, ct);
             if (rejection is not null)
             {
-                await WriteAsync(request, AuditStages.BeforeImage, "deny", rejection.Code, approver, null, ct);
+                await WriteAsync(request, AuditStages.BeforeImage, "deny", rejection.Code, approver, null,
+                    spec.Version, ct);
                 return rejection;
             }
 
@@ -497,7 +515,8 @@ public sealed class ActionRunService : IActionRunAdmin
         // 写失败时结果照落，但带上 audit_complete=0：这条结果自己声明「证据缺一段」，
         // 视图能看见、日志有 ERROR、SQL 能数出来。把「没记上账」和「没做」分开，是这条的意义。
         var auditComplete = await WriteAsync(
-            request, AuditStages.Execute, result.Status, result.Code, approver, result.ExternalId, ct);
+            request, AuditStages.Execute, result.Status, result.Code, approver, result.ExternalId,
+            spec.Version, ct);
         await _store.SaveResultAsync(result, ct, auditComplete);
 
         // 终态已落库，才清执行中记录。走到这里说明这一单已经有结论了。
@@ -539,10 +558,11 @@ public sealed class ActionRunService : IActionRunAdmin
         string? result,
         string? approver,
         string? externalId,
+        string? specVersion,
         CancellationToken ct)
     {
         var write = await _trace.WriteAsync(
-            TraceEvents.Create(request, stage, outcome, result, approver, externalId), ct);
+            TraceEvents.Create(request, stage, outcome, result, approver, externalId, specVersion), ct);
         if (write.Written)
             return true;
 

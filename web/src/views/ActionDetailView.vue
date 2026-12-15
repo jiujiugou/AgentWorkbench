@@ -181,6 +181,8 @@ watch(requestId, load)
           <dl class="ad-grid">
             <dt>请求号</dt>
             <dd><code>{{ requestId }}</code></dd>
+            <dt>发起人</dt>
+            <dd>{{ trail[0]?.subject ?? '—' }}</dd>
             <dt>外部单号</dt>
             <dd>
               <code v-if="result?.externalId">{{ result.externalId }}</code>
@@ -257,7 +259,7 @@ watch(requestId, load)
           <p class="ad-note">按发生顺序。这是「谁 / 何时 / 依据哪条规则 / 变成什么」的原始记录。</p>
           <table class="ad-timeline">
             <thead>
-              <tr><th>时间</th><th>阶段</th><th>结论</th><th>审批人</th><th>说明</th></tr>
+              <tr><th>时间</th><th>阶段</th><th>结论</th><th>发起人</th><th>审批人</th><th>说明</th></tr>
             </thead>
             <tbody>
               <tr v-for="(e, i) in trail" :key="i">
@@ -266,11 +268,12 @@ watch(requestId, load)
                 <td>
                   <el-tag size="small" :type="gateTag(e.outcome).type">{{ e.outcome }}</el-tag>
                 </td>
+                <td>{{ e.subject ?? '—' }}</td>
                 <td>{{ e.approver ?? '—' }}</td>
                 <td class="ad-wrap">{{ e.result ?? '—' }}</td>
               </tr>
               <tr v-if="!trail.length">
-                <td colspan="5" class="ad-weak">没有轨迹记录。</td>
+                <td colspan="6" class="ad-weak">没有轨迹记录。</td>
               </tr>
             </tbody>
           </table>

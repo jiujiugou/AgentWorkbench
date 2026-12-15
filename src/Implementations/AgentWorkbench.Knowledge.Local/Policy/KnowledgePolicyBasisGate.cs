@@ -70,8 +70,12 @@ public sealed class KnowledgePolicyBasisGate : IPolicyBasisGate
         return decision;
     }
 
-    /// <summary>命中的前几条翻译成证据引用。底座只拿引用（文件/序号/页），不拿正文。</summary>
+    /// <summary>
+    /// 命中的前几条翻译成证据引用。底座只拿引用（文件/序号/页/文档内容版本），不拿正文。
+    /// 版本来自 <c>documents.sha256</c>，由检索器经 <see cref="RetrievalHit"/> 带到这里——
+    /// 审计引用串带上它，制度改版后还能说明当时引用的是哪一版。
+    /// </summary>
     private static IReadOnlyList<EvidenceRef> Citations(IReadOnlyList<RetrievalHit> hits)
         => [.. hits.Take(SufficiencyGate.MarginWindow).Select(h => new EvidenceRef(
-            h.ChunkId.ToString(), h.FileName, h.Seq, h.PageFrom))];
+            h.ChunkId.ToString(), h.FileName, h.Seq, h.PageFrom, h.DocumentSha256))];
 }

@@ -23,7 +23,8 @@ const filtered = computed(() => {
     (r) =>
       r.actionKey.toLowerCase().includes(k) ||
       r.requestId.toLowerCase().includes(k) ||
-      (r.externalId ?? '').toLowerCase().includes(k),
+      (r.externalId ?? '').toLowerCase().includes(k) ||
+      (r.subject ?? '').toLowerCase().includes(k),
   )
 })
 
@@ -99,7 +100,7 @@ onMounted(() => {
         </p>
       </div>
       <div class="at-tools">
-        <el-input v-model="keyword" :prefix-icon="Search" placeholder="动作名 / 请求号 / 外部单号" clearable style="width: 240px" />
+        <el-input v-model="keyword" :prefix-icon="Search" placeholder="动作名 / 发起人 / 请求号 / 外部单号" clearable style="width: 260px" />
         <el-button :icon="RefreshRight" :loading="loading" @click="refresh">刷新</el-button>
       </div>
     </header>
@@ -120,6 +121,13 @@ onMounted(() => {
       <el-table-column label="状态" width="110">
         <template #default="{ row }">
           <el-tag size="small" :type="statusView(row).type">{{ statusView(row).label }}</el-tag>
+        </template>
+      </el-table-column>
+
+      <el-table-column label="发起人" width="110">
+        <template #default="{ row }">
+          <span v-if="row.subject">{{ row.subject }}</span>
+          <span v-else class="at-weak" title="历史记录没有发起人字段">—</span>
         </template>
       </el-table-column>
 

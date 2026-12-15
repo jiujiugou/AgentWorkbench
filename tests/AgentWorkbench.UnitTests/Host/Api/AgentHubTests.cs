@@ -6,6 +6,8 @@ using AgentWorkbench.Domain;
 using AgentWorkbench.Knowledge.Abstractions.Retrieval;
 using AgentWorkbench.Knowledge.Local.Citations;
 using AgentWorkbench.Persistence;
+using AgentWorkbench.Persistence.ActionStore;
+using AgentWorkbench.Ports;
 using AgentWorkbench.Runtime.Harness;
 using AgentWorkbench.Runtime.Tools;
 using AgentWorkbench.Shared;
@@ -131,14 +133,20 @@ public sealed class AgentHubTests
         Mock<IConversationRepository> Conversations,
         RecordingScope Scope);
 
-    private static ClaimsPrincipal User(string name = "wang")
+    private static ClaimsPrincipal User(string name = "wang", string userId = "user-42")
         => new(new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.Name, name),
-                new Claim(ClaimTypes.NameIdentifier, "user-42"),
+                new Claim(ClaimTypes.NameIdentifier, userId),
                 new Claim(CurrentUser.TenantIdClaim, "tenant-a"),
             ],
             "test", ClaimTypes.Name, ClaimTypes.Role));
+
+    private sealed class ThrowingReceipts : IInputReceiptStore
+    {
+        public ValueTask<bool> TryAcceptAsync(string subject, string clientMessageId, CancellationToken ct)
+            => throw new InvalidOperationException("receipt store unavailable");
+    }
 
     private static Rig Build(
         string connectionId = "conn-1",
@@ -146,13 +154,16 @@ public sealed class AgentHubTests
         bool llm = true,
         IReadOnlyList<HarnessStreamEvent>? events = null,
         Func<Task>? beforeStream = null,
-        string conversationId = "conv-1")
+        string conversationId = "conv-1",
+        string userName = "wang",
+        string userId = "user-42",
+        IInputReceiptStore? receipts = null)
     {
         var harness = new FakeHarness { Llm = llm, Events = events ?? [], BeforeStream = beforeStream };
         var conversations = new Mock<IConversationRepository>();
         conversations
             .Setup(c => c.GetOrCreateAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync(new ConversationRecord { Id = conversationId, TenantId = "tenant-a", UserId = "user-42" });
+            .ReturnsAsync(new ConversationRecord { Id = conversationId, TenantId = "tenant-a", UserId = userId });
         conversations
             .Setup(c => c.AddMessageAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<long?>()))
@@ -170,9 +181,10 @@ public sealed class AgentHubTests
             Options.Create(new KnowledgeOptions()),
             scope,
             new KnowledgeEvidenceScope(),
+            receipts ?? new InMemoryInputReceiptStore(),
             NullLogger<AgentHub>.Instance)
         {
-            Context = new FakeHubContext(connectionId, authenticated ? User() : null),
+            Context = new FakeHubContext(connectionId, authenticated ? User(userName, userId) : null),
             Clients = clients.Object,
         };
 
@@ -211,6 +223,55 @@ public sealed class AgentHubTests
         Assert.Contains(InputIdentity.MissingCode, rig.Caller.First("Error").GetProperty("message").GetString());
         Assert.Equal(0, rig.Harness.StreamCalls);
         Assert.Empty(rig.Scope.Begins);
+    }
+
+    [Fact]
+    public async Task 同一输入号重复送达_只起一次run不重复落消息()
+    {
+        // 负控点：删掉 Hub 里的 TryAcceptAsync 判重 → 第二次仍建会话/落消息/起 run，本条红。
+        var receipts = new InMemoryInputReceiptStore();
+        var rig = Build(receipts: receipts);
+
+        await rig.Hub.Send(Ask(clientMessageId: "msg-same"));
+        await rig.Hub.Send(Ask(clientMessageId: "msg-same"));
+
+        Assert.Equal(1, rig.Harness.StreamCalls);
+        rig.Conversations.Verify(c => c.AddMessageAsync(
+            "conv-1", "user", It.IsAny<string>(), It.IsAny<long?>()), Times.Once);
+        Assert.Contains(InputIdentity.DuplicateCode, rig.Caller.First("Error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task 输入回执写入失败_按fail_closed拒绝本次run()
+    {
+        // 负控点：把 TryAcceptAsync 的异常吞掉继续 → 会建会话/起 run，本条红。
+        var rig = Build(receipts: new ThrowingReceipts());
+
+        await rig.Hub.Send(Ask(clientMessageId: "msg-1"));
+
+        Assert.Equal(0, rig.Harness.StreamCalls);
+        Assert.Contains(InputIdentity.ReceiptWriteFailedCode, rig.Caller.First("Error").GetProperty("message").GetString());
+        rig.Conversations.Verify(c => c.GetOrCreateAsync(
+            It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        rig.Conversations.Verify(c => c.AddMessageAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<long?>()), Times.Never);
+        Assert.Empty(rig.Scope.Begins);
+    }
+
+    [Fact]
+    public async Task 同一输入号不同认证主体互不影响()
+    {
+        // 去重键是（认证主体, 输入号）：两个用户碰巧用了同一个编号不该互相挡住。
+        var receipts = new InMemoryInputReceiptStore();
+        var a = Build(connectionId: "conn-a", receipts: receipts, userName: "wang", userId: "u1");
+        var b = Build(connectionId: "conn-b", receipts: receipts, userName: "li", userId: "u2");
+
+        await a.Hub.Send(Ask(clientMessageId: "msg-shared"));
+        await b.Hub.Send(Ask(clientMessageId: "msg-shared"));
+
+        Assert.Equal(1, a.Harness.StreamCalls);
+        Assert.Equal(1, b.Harness.StreamCalls);
+        Assert.False(b.Caller.Any("Error"));
     }
 
     [Fact]

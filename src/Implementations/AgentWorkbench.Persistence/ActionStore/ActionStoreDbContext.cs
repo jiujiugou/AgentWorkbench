@@ -12,7 +12,7 @@ namespace AgentWorkbench.Persistence.ActionStore;
 /// 两套模型的缓存也各自独立。
 /// </para>
 /// <para>
-/// <b>schema 真相仍在 FluentMigrator</b>（DDL 单源是 <see cref="ActionStoreSchema"/>，M030 回放它）。
+/// <b>schema 真相仍在 FluentMigrator</b>（DDL 单源是 <see cref="ActionStoreSchema"/>，M030 回放它；M036 把旧表的流程键重建成链实例键）。
 /// 这里只声明「哪张表、哪几列、主键是谁」，列名由 snake_case 约定推导。
 /// </para>
 /// </summary>
@@ -58,13 +58,13 @@ public sealed class ActionStoreDbContext(DbContextOptions<ActionStoreDbContext> 
         modelBuilder.Entity<ActionFlowRow>(e =>
         {
             e.ToTable("action_flows");
-            e.HasKey(x => x.FlowId);
+            e.HasKey(x => x.ChainId);
         });
 
         modelBuilder.Entity<ActionFlowStepRow>(e =>
         {
             e.ToTable("action_flow_steps");
-            e.HasKey(x => new { x.FlowId, x.StepIndex });
+            e.HasKey(x => new { x.ChainId, x.StepIndex });
         });
     }
 }

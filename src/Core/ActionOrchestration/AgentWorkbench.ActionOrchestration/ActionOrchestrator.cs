@@ -26,8 +26,16 @@ public sealed class ActionOrchestrator(
     /// 它不参与「下一步做什么」的任何判断——那份判据始终在动作闸。
     /// 审计写失败不影响流程结论（外部副作用已经发生，不能因为记账失败否认它）；
     /// 与动作审计不同，链级索引是事后追溯用，缺一行不撤销任何已做的动作。
+    /// <paramref name="chainId"/> 是这一次运行的链实例号（宿主派生、不透明）：
+    /// 同一个流程跑第二次必须落到另一行，否则第一轮的步骤与收场决定会被覆盖。
     /// </summary>
-    private async ValueTask<FlowResult> RecordAsync(FlowResult result, CancellationToken ct)
+    private async ValueTask<FlowResult> RecordAsync(
+        FlowResult result,
+        string subject,
+        string chainId,
+        string? conversationId,
+        string? clientMessageId,
+        CancellationToken ct)
     {
         if (flowAudit is null) return result;
         var steps = result.Completed
@@ -38,22 +46,32 @@ public sealed class ActionOrchestrator(
                     ? "{}" : o.Request.Arguments.GetRawText()))
             .ToArray();
         await flowAudit.SaveAsync(new FlowAuditRecord(
-            result.FlowId, result.State, steps, null, DateTimeOffset.UtcNow.ToString("O")), ct);
+            chainId, result.FlowId, result.State, steps, null, DateTimeOffset.UtcNow.ToString("O"),
+            subject, conversationId, clientMessageId), ct);
         return result;
     }
 
     /// <summary>
     /// 驱动一次流程。返回流程级终态。
     /// <paramref name="subject"/> 由宿主作用域提供，编排不猜身份。
+    /// <paramref name="chainId"/> 是这一次运行的链实例号，由宿主从同一组输入派生；
+    /// 编排只把它透传给链级记录，不解析其构成。
     /// <paramref name="requestIdForStep"/> 由宿主按步骤序号派生稳定请求号——
     /// 编排不自己造号，也不读工具参数里的同名字段（那是模型的输入，不可信）。
+    /// <paramref name="conversationId"/> 与 <paramref name="clientMessageId"/> 是宿主提供的来源关联键，
+    /// 编排只原样落进链级记录（审批后的确定性续跑要靠它们重建同一组请求号）；不解析、不校验。
     /// </summary>
     public async ValueTask<FlowResult> SubmitAsync(
         ActionFlow flow,
         string subject,
+        string chainId,
         Func<int, string> requestIdForStep,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? conversationId = null,
+        string? clientMessageId = null)
     {
+        ArgumentException.ThrowIfNullOrEmpty(chainId);
+
         var completed = new List<FlowStepOutcome>();
         var handoff = new Handoff(null, default);
 
@@ -71,13 +89,15 @@ public sealed class ActionOrchestrator(
             // 挂起传播：一步在等人批，后续所有步都不能动手。整条链停在这一步。
             // 外部零调用由动作闸保证（pending 是它的返回值），这里只负责「不再提交后续」。
             if (string.Equals(result.Status, ActionStatuses.Pending, StringComparison.Ordinal))
-                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Suspended, completed, outcome), ct);
+                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Suspended, completed, outcome),
+                    subject, chainId, conversationId, clientMessageId, ct);
 
             // 托管：这一步已经碰过对方系统，但不知道成没成。整条链停在这里，且不能归成 failed——
             // 上游看到 failed 会重试，而重试正是托管要防的那件事。
             // 编排仍然不判断「该不该补偿」：那是域的事，由人发起（§5.3）。
             if (string.Equals(result.Status, ActionStatuses.Escrowed, StringComparison.Ordinal))
-                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Escrowed, completed, outcome), ct);
+                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Escrowed, completed, outcome),
+                    subject, chainId, conversationId, clientMessageId, ct);
 
             // 除挂起外，只有「成功」才算这一步成了——这是 fail-closed，不是逐个枚举状态。
             // 拒绝与失败走同一出口（§5.2）：编排不解读业务错误的含义，区别留在 ActionResult 里。
@@ -86,13 +106,15 @@ public sealed class ActionOrchestrator(
             // 也别指望这里补一次「抵消」：补偿是对对方系统的又一次写，
             // 必须由动作域定义成独立动作、走它自己的五道闸与审批、由人决定发起（§5.3）。
             if (!string.Equals(result.Status, ActionStatuses.Succeeded, StringComparison.Ordinal))
-                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Failed, completed, outcome), ct);
+                return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Failed, completed, outcome),
+                    subject, chainId, conversationId, clientMessageId, ct);
 
             // 成功：把这一步在对方系统里的外部单号交给下一步。交接只传通用两样，不读业务字段。
             completed.Add(outcome);
             handoff = new Handoff(result.ExternalId, result.Data);
         }
 
-        return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Completed, completed, null), ct);
+        return await RecordAsync(new FlowResult(flow.FlowId, FlowStates.Completed, completed, null),
+            subject, chainId, conversationId, clientMessageId, ct);
     }
 }

@@ -126,24 +126,64 @@ reason = "真连用例要求两个写开关与两套凭据，缺一即返回，C
 id = "ORCH-FLOWAUDIT-001"
 section = "7.1"
 document = "docs/core/动作编排.md"
-statement = "跨系统链的终态落一份只读链级记录，按流程号或任一请求号可反查步骤序与终态，重启后仍可查；链级记录不作为执行判据"
+statement = "链级记录按一次运行隔离（链实例号从与请求号同一组输入派生：会话号+输入号+流程名；flow_id 只表示流程类型），按链实例号或任一请求号可反查步骤序与终态，重启后仍可查；同一条流程跑第二次各留一行，旧请求号仍可反查；链级记录不作为执行判据"
 impl_path = "src/Core/ActionOrchestration/AgentWorkbench.ActionOrchestration/ActionOrchestrator.cs"
 impl_symbols = ["RecordAsync", "SubmitAsync"]
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowAuditAndSettlementGateTests.cs"
 cases = ["P03_1_编排终态落链级记录且能按请求号反查"]
-strength = "编排级：真 ActionOrchestrator 注入内存链级存储，终态后按流程号与请求号各查一次，断言步骤序、动作键与请求号逐字对得上"
+strength = "编排级：真 ActionOrchestrator 注入内存链级存储，终态后按链实例号与请求号各查一次，断言步骤序、动作键与请求号逐字对得上"
 mutation = "去掉 SubmitAsync 四个返回点的 RecordAsync 调用 → 本条红（record 为 null）"
 [[contract.evidence]]
 kind = "test"
 path = "tests/AgentWorkbench.UnitTests/Implementations/Persistence/SqliteFlowAuditStoreTests.cs"
-cases = ["P03_2_真SQLite写入后能按流程号读回且步骤顺序不变", "P03_3_续跑之后终态与步骤状态被覆盖而不是停在首次", "P03_4_同一份记录重复写入结果不变", "P03_5_按任一请求号反查得到同一条链", "P03_6_收场决定只写一次且不改终态"]
-strength = "真 SQLite 临时库 + 新实例读回（模拟重启）：写入后按流程号读回字段逐项对；续跑后终态与步骤状态被覆盖；同一份记录写三次行数仍为一；按两个请求号都能反查到同一条链；收场决定只写一次且不改终态。这一片补的是此前声明存在、实际不存在的存储层判据——补之前 P03 只有内存实现过测，而内存实现的 TryAdd 与 SQLite 的 INSERT OR IGNORE 是同一个「首次写赢」，两边同错"
-mutation = "把 StepRow 从可变类改回 record StepRow(int …) → P03_2/P03_3/P03_5/P03_6 四条抛 InvalidOperationException（SQLite INTEGER 是 long，位置构造器要求精确类型），即线上那次 500 的原文（2026-12-10 实测）；把终态 upsert 改回 INSERT OR IGNORE → 只有 P03_3 红（2026-12-10 实测）；去掉步骤的 ON CONFLICT DO UPDATE → P03_3 红"
+cases = ["P03_2_真SQLite写入后能按链号读回且步骤顺序不变", "P03_3_续跑之后终态与步骤状态被覆盖而不是停在首次", "P03_4_同一份记录重复写入结果不变", "P03_5_按任一请求号反查得到同一条链", "P03_6_收场决定只写一次且不改终态", "P16_1_同一条流程两次运行各自保留且旧请求号仍可反查", "P16_2_两条链的收场决定互不影响", "P16_3_旧格式链级表在Ensure时重建且历史行保留为legacy链"]
+strength = "真 SQLite 临时库 + 新实例读回（模拟重启）：写入后按链实例号读回字段逐项对；续跑（同链实例号）后终态与步骤状态被覆盖；同一份记录写三次行数仍为一；按两个请求号都能反查到同一条链；收场决定按链实例只写一次；同流程两次运行（两个 chain_id）各留一行且旧请求号仍可反查；一条链的收场决定不锁另一条；旧格式表（主键 flow_id）在 Ensure 时重建、历史行标 legacy:<flow_id> 不删"
+mutation = "把 StepRow 从可变类改回 record StepRow(int …) → P03_2/P03_3/P03_5/P03_6 四条抛 InvalidOperationException（SQLite INTEGER 是 long，位置构造器要求精确类型），即线上那次 500 的原文（2026-12-10 实测）；把终态 upsert 改回 INSERT OR IGNORE → 只有 P03_3 红（2026-12-10 实测）；把链表主键或 SaveAsync 查询键改回 flow_id → P16_1/P16_2 红（构造方法见 P16 用例注释；2026-12-15 实跑 8 条链级存储测试全绿）"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/RunFlowToolTests.cs"
+cases = ["同一次输入重放同一条链_新输入号落另一条链"]
+strength = "宿主入口级：真 RunFlowTool + ActionOrchestrator + SQLite 链级存储，同一 (conversationId, clientMessageId) 重放两次仍只有一行，换输入号后出现第二行且流程号相同"
+mutation = "负控构造：把 DeriveFlowChainId 改成返回 flowId 常量 → 换输入号仍落同一行，List 只有 1 行，本条红"
 [[contract.evidence]]
 kind = "gap"
-reason = "存储层判据已补齐并实测能红（见上一条），但登记在册、仍缺的三件不在这里自欺：①收场决定不按 run 隔离：链停在 suspended 时点收场不再写入 wait_approval（Gate 已跳过，P01_10 验），但一旦某个 run 真收场写入过决定，同一 flow_id 的后续 run 结束也不会把它清掉；②链级步骤不存终态码，收场结论里的原因于是只剩一对空括号；③收场请求号是 settle::<flow>::<kind> 这种拼接串，没走 ActionRequestId.Derive"
+reason = "P16 已把链级两张表的主键从 flow_id 换成 chain_id（一次运行一行），旧数据在 M036/Ensure 重建时保留为 legacy:<flow_id>，收场决定按链实例隔离（P16_1/P16_2/P16_3 验）。仍缺的两件不在这里自欺：①链级步骤不存终态码，收场结论里的原因于是只剩一对空括号；②收场请求号是 settle::<chain>::<kind> 这种拼接串，没走 ActionRequestId.Derive。流程定义版本固定（定义数据化后旧实例续跑要按旧版本走）仍属 P17/规模问题，不在本条"
+
+[[contract]]
+id = "ORCH-CONTINUE-001"
+section = "5.5"
+document = "docs/core/动作编排.md"
+statement = "待审步骤被批准或拒绝后，由宿主在审批终态落库之后从链级记录的（主体, 会话号, 输入号, 流程号）重建同组步骤请求号并再次提交同一流程完成续跑，不经模型或前端重述；已成功步骤靠动作闸同号幂等回放，旧记录缺来源键时不猜不换号、不续跑"
+impl_path = "src/Host/AgentWorkbench.Webapi/Action/FlowContinuationService.cs"
+impl_symbols = ["IFlowContinuation", "ContinueAsync", "SubmitAsync"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/FlowContinuationTests.cs"
+cases = ["P17_C1_批准一步后自动推进到下一步_请求号仍由同一组输入派生", "P17_C2_拒绝待审步骤后链归failed而不是永远悬着", "P17_C3_旧记录缺来源键时不猜不换号_不续跑"]
+strength = "服务级：真 SQLite 动作存储/链级存储 + 真动作闸 + 真 ActionOrchestrator + 真续跑服务。批准第 0 步后不经过模型自动推进到第 1 步挂起，第 0 步按同请求号幂等回放、执行体没有第二次外呼，第 1 步请求号仍由同一组输入派生；拒绝第 0 步后续跑让链落 failed 且零外呼；旧记录缺来源键时返回 null、链停在挂起"
+mutation = "把续跑的请求号派生改成每次返回新 Guid → P17_C1 与 P17_C2 红（2026-12-15 实测，已恢复）：换号后回放失效，两步都重新挂起"
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.UnitTests/Host/Api/ActionsControllerTests.cs"
+cases = ["Approve_批准后触发确定性续跑_服务端自动推进流程", "Reject_拒绝后触发续跑_让链离开挂起态"]
+strength = "控制器入口级：批准与拒绝成功后都调用续跑服务一次，批准/拒绝本身返回原动作终态。它只钉「入口接上了续跑」，推进细节由上面服务级用例承担"
+mutation = "删掉控制器 Approve/Reject 里的 ContinueAsync 调用 → 两例红（预设，未逐条实测）"
+
+[[contract]]
+id = "ORCH-FLOWDUP-001"
+section = "5.5"
+document = "docs/core/动作编排.md"
+statement = "同主体、同流程、同首步参数已有一条未完成链（挂起或托管）时，新输入号不得新建第二条链、不得从第一步重来：宿主入口拒绝并给出可读原因；同一次输入重放（同链实例号）仍放行，不同主体互不影响"
+impl_path = "src/Host/AgentWorkbench.Webapi/Action/RunFlowTool.cs"
+impl_symbols = ["FindUnfinishedDuplicateAsync", "FlowInProgressCode"]
+[[contract.evidence]]
+kind = "test"
+path = "tests/AgentWorkbench.ApplicationTests/Orchestration/RunFlowToolTests.cs"
+cases = ["P17_新输入号遇到未完成同流程链_拒绝并给出可读原因"]
+strength = "宿主入口级：真 RunFlowTool + 真 ActionOrchestrator + SQLite 链级存储。同一次输入重放仍幂等挂起且链只有一行；新输入号被拒（flow_in_progress + 可读 message）且零执行、链仍只有一行；换主体同流程可以另起自己的链"
+mutation = "把 FindUnfinishedDuplicateAsync 开头改成直接 return null → 该例红（2026-12-15 实测，已恢复）：新输入号建出第二条链并调用执行体"
 
 [[contract]]
 id = "ORCH-UNKNOWN-001"

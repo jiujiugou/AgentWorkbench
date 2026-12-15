@@ -492,7 +492,11 @@ public sealed class AgentHarnessService : IAgentHarness
 
         // 执行控制守卫：一次 run 一个实例，管住「卡在同一个调用上」与「把 token 烧光」；
         // 判定在工具环内进行（见 ToolExecutionPipeline），这里只负责把它装起来。
-        var guard = _loop.CreateGuard(new RuntimeUsageSource(_runtime));
+        // 用量优先读本次 run 的装饰客户端；没有按 run 计数能力时才退回进程级读数。
+        var usage = chatClient is IModelUsageSource runUsage
+            ? (IAgentUsageSource)new RunUsageSource(runUsage)
+            : new RuntimeUsageSource(_runtime);
+        var guard = _loop.CreateGuard(usage);
         // 审批级别由 IToolApprovalPolicy 决定（ToolExecution 侧消费）；这里只把「问谁」透传下去。
         // 两者是正交的两维：白名单/审批级别来自配置模块，approver 来自本次 run 的调用方。
         // 结果否决由 DI 提供（领域模块注册），编排层把它透传进本次 run 的限额——

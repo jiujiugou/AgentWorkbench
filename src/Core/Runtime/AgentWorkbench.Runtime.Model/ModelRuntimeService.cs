@@ -14,6 +14,9 @@ public sealed class ModelRuntimeService : IModelRuntime
     private readonly ModelRuntimeOptions _options;
     // 用量累计器（单例传入，跨实例共享）。
     private readonly ModelUsageMeter _meter;
+    // 在途请求闸门。必须在单例服务上创建，不能在每次 Wrap 的实例里创建：
+    // 生产路径每个 run 都新建一个装饰客户端，实例级闸门管不住别的 run。
+    private readonly SemaphoreSlim? _gate;
     // 用于按类别派生装饰客户端的日志器（使日志类别归到 ModelRuntimeChatClient）。
     private readonly ILoggerFactory _loggerFactory;
     // 本门面自身的日志器。
@@ -32,6 +35,9 @@ public sealed class ModelRuntimeService : IModelRuntime
     {
         _options = options.Value;
         _meter = meter;
+        _gate = _options.MaxConcurrentRequests > 0
+            ? new SemaphoreSlim(_options.MaxConcurrentRequests)
+            : null;
         _loggerFactory = loggerFactory;
         _logger = logger;
     }
@@ -53,7 +59,8 @@ public sealed class ModelRuntimeService : IModelRuntime
             _options.RequestTimeoutSeconds, _options.MaxRetries, _options.MaxConcurrentRequests);
         // 每次 Wrap 都新建装饰实例（幂等分支已挡住重复包装），日志类别为 ModelRuntimeChatClient。
         return new ModelRuntimeChatClient(
-            innerClient, _options, _meter, _loggerFactory.CreateLogger<ModelRuntimeChatClient>());
+            innerClient, _options, _meter, new ModelUsageMeter(), _gate,
+            _loggerFactory.CreateLogger<ModelRuntimeChatClient>());
     }
 
     /// <inheritdoc />

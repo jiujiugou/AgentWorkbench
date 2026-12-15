@@ -9,9 +9,14 @@ namespace AgentWorkbench.Ports;
 /// <param name="Status">终态；<c>null</c> 表示尚未收口（待审批 / 执行中 / 进程中断）。</param>
 /// <param name="Code">终态归类码；回放时为 <c>replayed_from_idempotency</c>。</param>
 /// <param name="ExternalId">外部系统单号；未执行或执行失败时为 <c>null</c>。</param>
+/// <param name="Subject">
+/// 发起人，来自轨迹的 <c>subject</c>（宿主确认的主体，不是审批人）。历史行没有此列时为 <c>null</c>，
+/// 与 <see cref="TraceEvent.Subject"/> 同口径：不回填、不猜、不用审批人替代。
+/// </param>
 public sealed record ActionSummary(
     string RequestId,
     string ActionKey,
+    string? Subject,
     DateTimeOffset At,
     string? Status,
     string? Code,
@@ -28,8 +33,8 @@ public sealed record ActionSummary(
 /// 所以按「有轨迹即有动作」聚合，左连结果表取终态。
 /// </para>
 /// <para>
-/// 发起人（<c>subject</c>）目前<b>不在轨迹里</b>，因此本视图不提供；只有审批人（<c>approver</c>）。
-/// 这是 §4.1 第 5 句「谁」的一个已知缺口，不要在前端用其他字段替代。
+/// 发起人（<c>subject</c>）从轨迹的 <c>subject</c> 列带出，与审批人（<c>approver</c>）是两件事：
+/// 前者是「谁让做的」，后者是「谁批的」。历史行缺列时为 <c>null</c>，不回填、不拿审批人替代。
 /// </para>
 /// </summary>
 public interface IActionHistoryQuery

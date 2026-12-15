@@ -22,3 +22,17 @@ public interface IModelRuntime
     /// <returns>进程内累计的用量快照；读取为原子快照，可在任意线程随时调用。</returns>
     ModelUsageSnapshot GetUsage();
 }
+
+/// <summary>
+/// 读取某一个模型运行时装饰实例的累计用量。
+/// </summary>
+/// <remarks>
+/// <see cref="IModelRuntime.GetUsage"/> 是进程级总量，适合展示与健康检查；
+/// 本接口暴露的是「这一个客户端实例自己发过多少」，供一次 run 的预算判定使用。
+/// 一次 run 的预算不能拿进程级总量做差：别的 run 的调用会混进同一个读数里。
+/// </remarks>
+public interface IModelUsageSource
+{
+    /// <summary>读取本实例从创建到当前时刻的用量快照。</summary>
+    ModelUsageSnapshot GetUsage();
+}

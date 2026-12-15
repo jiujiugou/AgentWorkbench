@@ -89,6 +89,8 @@ public static class ActionServiceCollectionExtensions
             // 链级审计：与动作审计同库，但单独一类——只读索引，不进执行状态机。
             services.AddSingleton<SqliteFlowAuditStore>();
             services.AddSingleton<IFlowAuditStore>(sp => sp.GetRequiredService<SqliteFlowAuditStore>());
+            // 输入级回执（P17）：同一（认证主体, clientMessageId）只允许起一次 run；写失败由入口拒绝。
+            services.AddSingleton<IInputReceiptStore, SqliteInputReceiptStore>();
         }
         else
         {
@@ -100,6 +102,8 @@ public static class ActionServiceCollectionExtensions
             services.AddSingleton<IAuditQuery>(sp => sp.GetRequiredService<InMemoryTraceStore>());
             services.AddSingleton<IActionHistoryQuery>(sp => sp.GetRequiredService<InMemoryTraceStore>());
             services.AddSingleton<IFlowAuditStore, InMemoryFlowAuditStore>();
+            // 输入级回执（P17）：无持久化分支用内存同一语义实现。
+            services.AddSingleton<IInputReceiptStore, InMemoryInputReceiptStore>();
         }
 
         // 域解析表：装配期从各域自己的 Specs 建 actionKey → 域 的映射。
@@ -195,6 +199,14 @@ public static class ActionServiceCollectionExtensions
             configuration["Actions:Gitea:DefaultOwner"] ?? "",
             configuration["Actions:Gitea:DefaultRepo"] ?? "",
             ReadFlowSettings(configuration)));
+        // 审批后的确定性续跑（P17）：从链级记录重建同一组输入标识与请求号，直接驱动编排；
+        // 不经过模型、不经过自然语言，也不新增第二条执行路径。
+        services.AddSingleton<FlowContinuationService>(sp => new FlowContinuationService(
+            sp.GetRequiredService<IFlowAuditStore>(),
+            sp.GetRequiredService<IFlowCatalog>(),
+            sp.GetRequiredService<ActionOrchestrator>(),
+            sp.GetService<ILogger<FlowContinuationService>>()));
+        services.AddSingleton<IFlowContinuation>(sp => sp.GetRequiredService<FlowContinuationService>());
         services.AddSingleton<IAgentToolProvider, RunFlowTool>();
         return services;
     }
