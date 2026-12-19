@@ -72,4 +72,38 @@ public sealed class DolibarrLiveReadTests
         Assert.Equal(DolibarrErrorCodes.NotFound, result.Code);
         Assert.Equal(ActionStatuses.Failed, result.Status);
     }
+
+    [Fact]
+    public async Task 真连时读回对方权限位_管理员按管理员判_不存在的登录名判拒绝()
+    {
+        var options = LiveOptions();
+        if (options is null) return;
+
+        using var transport = new HttpDolibarrTransport(options);
+        var reader = new DolibarrRightsReader(transport);
+
+        var admin = await reader.ReadAsync("admin", default);
+        Assert.NotNull(admin);
+        Assert.True(admin!.IsActive);
+        Assert.True(admin.IsAdmin);
+        // 实测响应的 rights 树里这四个模块位都存在（见 DolibarrRights 映射）。
+        Assert.True(admin.Has("societe.lire"));
+        Assert.True(admin.Has("produit.lire"));
+        Assert.True(admin.Has("fournisseur.commande.creer"));
+        Assert.True(admin.Has("reception.creer"));
+
+        var missing = await reader.ReadAsync("no-such-login-aw", default);
+        Assert.Null(missing);
+
+        var snapshot = new DolibarrPermissionSnapshot();
+        snapshot.Publish("wang", admin, DateTimeOffset.UtcNow);
+        var pdp = new DolibarrPermissionPdp(snapshot, TimeSpan.FromSeconds(60));
+
+        Assert.True((await pdp.QueryAsync(
+            new PermissionQuery("wang", DolibarrActionSpecs.OrderCreateKey, DolibarrActionSpecs.OrderCreateKey),
+            default)).Allow);
+        Assert.False((await pdp.QueryAsync(
+            new PermissionQuery("zhao", DolibarrActionSpecs.OrderCreateKey, DolibarrActionSpecs.OrderCreateKey),
+            default)).Allow);
+    }
 }

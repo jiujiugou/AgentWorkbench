@@ -19,9 +19,9 @@ public sealed record ToolExecutionLimits(
     IAgentRunGuard? Guard = null,
     IToolApprover? Approver = null,
     IToolResultVeto? Veto = null,
-    // ② 循环驱动的四项装配决定由 Runtime.Harness/LoopAssembly 显式产生。
-    // 这里的默认值只用于其它调用点（测试 / 独立管道用法）不必重复填；
-    // 生产路径必须经过 LoopAssembly，见 Runtime.Harness/LoopAssembly.cs。
+    // 循环驱动的四项装配决定（最大迭代 / 连续错误上限 / 并发调用 / 未知工具终止）
+    // 由 Runtime.Harness/LoopAssembly 显式产生；这里的默认值只给测试与独立管道用法，
+    // 生产路径必须经过 LoopAssembly。
     int MaxConsecutiveErrorsPerRequest = 3,
     bool AllowConcurrentInvocation = false,
     bool TerminateOnUnknownCalls = false);
@@ -67,65 +67,120 @@ public sealed record ToolCallTrace(
     bool Truncated = false);
 
 /// <summary>
-/// 一次「带工具的执行」：把模型生成的工具调用变成真实调用，并留下轨迹。
-/// <see cref="Client"/> 交给上层去建 Agent；<see cref="Traces"/> 在执行过程中持续追加。
+/// 一次 run 专用的工具执行句柄与账本：由 <see cref="IToolExecutionPipeline.Create"/> 每个 run 新建一个。
+/// 给出装了工具环的 <see cref="Client"/>，并记下这轮工具调用留下的全部事实。
 /// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item><b>为什么存在</b>：工具调用在框架的 <c>FunctionInvokingChatClient</c> 环内执行，外层拿不到逐次返回值；
+/// 环内把发生过的事写回这里，Harness 才看得到「调了什么、为什么停、抛过什么」。</item>
+/// <item><b>写</b>：仅 <c>ToolExecutionPipeline.Create</c> 里的 <c>FunctionInvoker</c> 与
+/// <c>ToolCallGuardChatClient</c> 回调，经 <c>internal</c> 方法写入。</item>
+/// <item><b>读</b>：Harness 的 <c>PreparedRun.Execution</c>——用 <see cref="Client"/> 建 Agent、
+/// 订阅 <see cref="ToolCompleted"/>、在各出口读取其余成员；对外只读。</item>
+/// <item><b>寿命</b>：仅一个 run。不跨 run 复用，无 Clear / Reset；本对象不落库、不做任何判定。</item>
+/// <item><b>非线程安全</b>：内部是普通列表、无锁，依赖工具调用串行
+/// （<c>LoopAssembly.AllowConcurrentInvocation = false</c>）。打开并发前须重新审查本类。</item>
+/// <item><b>先占位后补全</b>：<see cref="BeginCall"/> 先插入空结果条目，<see cref="CompleteCall"/> 再补全；
+/// 中途被取消或超时，仍留有「尝试调过它」的记录。</item>
+/// </list>
+/// </remarks>
 public sealed class ToolExecutionRun
 {
     private readonly List<ToolCallTrace> _traces = [];
     private readonly List<Exception> _toolFailures = [];
     private readonly List<string> _unknownCalls = [];
 
+    // 仅由 ToolExecutionPipeline.Create 构造：Client 与账本必须成对产生。
     internal ToolExecutionRun(IChatClient client) => Client = client;
 
-    /// <summary>已装配函数调用环（MaximumIterations = 预算）的客户端。</summary>
+    /// <summary>已装配函数调用环（迭代上限已设）的客户端；交给 <c>ChatClientAgent</c> 的必须是它。</summary>
+    /// <remarks>
+    /// 传 <c>Create</c> 的入参 <c>innerClient</c> 下去：模型仍会输出工具调用，但没有人执行，这里也不会有轨迹。
+    /// </remarks>
     public IChatClient Client { get; }
 
-    /// <summary>实时轨迹视图（执行中可读，用于超时后取回已完成的部分）。</summary>
+    /// <summary>本次 run 的工具调用轨迹。实时视图，不是快照。</summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>执行中也可读：超时或取消后在 <c>catch</c> 里取回已完成的部分。</item>
+    /// <item>每条先由 <see cref="BeginCall"/> 占位（<see cref="ToolCallTrace.Result"/> 为 <c>null</c>），
+    /// <see cref="CompleteCall"/> 才补齐结果、错误与截断标志；仍为空的条目即「进行中或被打断」。</item>
+    /// </list>
+    /// </remarks>
     public IReadOnlyList<ToolCallTrace> Traces => _traces;
 
-    /// <summary>
-    /// 模型请求过、但不在本次工具清单里的名字。
-    /// </summary>
+    /// <summary>模型请求过、但不在本次工具清单里的工具名。</summary>
     /// <remarks>
-    /// 这些调用<b>不会</b>出现在 <see cref="Traces"/> 里：回填「工具找不到」发生在
-    /// <see cref="FunctionInvokingChatClient"/> 内部，走不到我们的 <c>FunctionInvoker</c>。
-    /// 不单独记下来，事后就查不到「模型曾经请求过一个不存在的工具」——
-    /// 而「谁 / 何时 / 看到什么」必须答得出来。
+    /// <list type="bullet">
+    /// <item>不进 <see cref="Traces"/>、不触发 <see cref="ToolCompleted"/>：框架内部直接回填「找不到」，
+    /// 走不到 <c>FunctionInvoker</c>。</item>
+    /// <item>由 <c>ToolCallGuardChatClient</c> 在模型响应里发现，经 <see cref="MarkUnknownCall"/> 记入。</item>
+    /// <item>不记下来，「模型曾请求过不存在的工具」就无从追溯。</item>
+    /// </list>
     /// </remarks>
     public IReadOnlyList<string> UnknownCalls => _unknownCalls;
 
+    /// <summary>记入一条清单外工具名；只由 <c>ToolCallGuardChatClient</c> 的核对回调调用，不改变执行语义。</summary>
     internal void MarkUnknownCall(string name) => _unknownCalls.Add(name);
 
-    /// <summary>
-    /// 执行控制判定的提前终止原因（重复调用 / 预算耗尽）；没有提前终止时为 <c>null</c>。
-    /// </summary>
+    /// <summary>提前终止原因（重复调用、预算耗尽、结果否决等）；未提前终止为 <c>null</c>。</summary>
     /// <remarks>
-    /// 收口方式是把这一次工具调用标记为终止（<c>FunctionInvocationContext.Terminate</c>）并让框架正常返回，
-    /// 因此终止原因不可能从返回值或异常里看出来 —— 必须在这里显式留下。
+    /// <list type="bullet">
+    /// <item>收口方式是 <c>FunctionInvocationContext.Terminate = true</c> 加正常返回，返回值与异常里
+    /// 都看不出原因，必须由判定方调 <see cref="StopAt"/> 显式留下。</item>
+    /// <item>当前路径至多写一次：守卫命中后直接返回，不会再走到否决。</item>
+    /// <item>Harness 收尾时优先读它（<c>Execution.Stop ?? Guard.InspectCompletion()</c>）。</item>
+    /// </list>
     /// </remarks>
     public AgentRunStop? Stop { get; private set; }
 
-    /// <summary>工具实际抛出的异常实例（用于把冒泡到编排层的异常归类成「工具异常」）。</summary>
+    /// <summary>工具执行体实际抛出过的异常实例（按抛出顺序；只记录，不归类）。</summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>只由异常分支在重抛前经 <see cref="MarkToolFailure"/> 记入。</item>
+    /// <item>存实例而非消息：框架可能包装或重抛，Harness 的 <c>ClassifyFailure</c> 按引用或
+    /// 「类型 + 消息」匹配它，才能把异常归类为工具异常。</item>
+    /// <item>审批拒绝、参数校验失败、守卫或否决终止都不算工具失败，不进此列表。</item>
+    /// </list>
+    /// </remarks>
     public IReadOnlyList<Exception> ToolFailures => _toolFailures;
 
     /// <summary>
-    /// 工具调用完成时触发（成功 / 失败 / 被守卫终止都触发），在函数调用环内同步抛出——
-    /// 订阅方只应做非阻塞写入（如 Channel.TryWrite），否则会拖住模型循环。
+    /// 每条工具调用结束时触发（成功、校验失败、审批拒绝、守卫终止、异常）。
+    /// 在函数调用环内<b>同步</b>触发。
     /// </summary>
     /// <remarks>
-    /// 事件里的 <see cref="ToolCallTrace.Result"/> 是<b>未截断</b>的完整结果（供流式出口做实时桥接，
-    /// 如知识库来源面板）；轨迹 <see cref="Traces"/> 内仍是截断版（<see cref="ToolExecutionOptions.MaxResultChars"/>，
-    /// 回放 / 判分用）——两者刻意不同：大结果不该进账本，但要能到界面。
+    /// <list type="bullet">
+    /// <item>触发点是 <see cref="CompleteCall"/> 末尾；未知工具名不触发。</item>
+    /// <item>订阅方只应做非阻塞写入（如 <c>Channel.TryWrite</c>），否则会拖住模型循环。</item>
+    /// <item>事件 payload 用完整结果；<see cref="Traces"/> 里存的是截断版
+    /// （<see cref="ToolExecutionOptions.MaxResultChars"/>）。界面用前者，回放用后者。</item>
+    /// </list>
     /// </remarks>
     public event Action<ToolCallTrace>? ToolCompleted;
 
+    /// <summary>执行前占位一条轨迹，返回索引供 <see cref="CompleteCall"/> 补全。</summary>
+    /// <remarks>
+    /// 先占位是为了让中途取消或超时的 run 仍留下「尝试调过它 + 参数」的条目。
+    /// 期间列表只追加、不改变顺序，返回的索引在补全前保持有效。
+    /// </remarks>
     internal int BeginCall(ToolCallTrace trace)
     {
         _traces.Add(trace);
         return _traces.Count - 1;
     }
 
+    /// <summary>按索引补全一条轨迹，并在末尾触发 <see cref="ToolCompleted"/>。</summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>每个调用分支恰好调一次：成功、参数校验失败、审批拒绝、守卫终止、异常（重抛前）。</item>
+    /// <item><paramref name="result"/>（截断版）写进 <see cref="Traces"/>；
+    /// <paramref name="fullResult"/>（完整版）只替换事件 payload，为空时退回 <paramref name="result"/>。</item>
+    /// <item><paramref name="truncated"/> 与截断共用同一阈值（<c>IsTruncated</c>），
+    /// 否则回放分不清「只看到前 N 字」与「本来就短」。</item>
+    /// </list>
+    /// </remarks>
     internal void CompleteCall(
         int index, string? result, string? error = null, string? fullResult = null, bool truncated = false)
     {
@@ -135,14 +190,33 @@ public sealed class ToolExecutionRun
         ToolCompleted?.Invoke(completed with { Result = fullResult ?? result });
     }
 
+    /// <summary>记录提前终止原因；由 <c>FunctionInvoker</c> 在返回前调用。</summary>
     internal void StopAt(AgentRunStop stop) => Stop = stop;
 
+    /// <summary>记录工具执行体抛出的异常实例；归类由 Harness 的 <c>ClassifyFailure</c> 负责。</summary>
     internal void MarkToolFailure(Exception exception) => _toolFailures.Add(exception);
 }
 
 /// <summary>工具执行管道：把模型生成的工具调用转换为真实执行，并把结果回填给模型。</summary>
 public interface IToolExecutionPipeline
 {
+    /// <summary>
+    /// 在 <paramref name="innerClient"/> 外装上函数调用环与工具执行体，返回<b>本次 run 专用</b>的句柄。
+    /// </summary>
+    /// <param name="innerClient">已具备超时 / 重试的模型客户端（由 ModelRuntime 包装出来）。</param>
+    /// <param name="limits">本次 run 的限额与判定入口：迭代上限、执行控制守卫、审批者、结果否决器与三个循环选项。</param>
+    /// <remarks>
+    /// <para>
+    /// 每次调用都新建一个 <see cref="ToolExecutionRun"/>：轨迹、提前终止原因、未知工具名单互不共享，不跨 run 复用。
+    /// 交给 <c>ChatClientAgent</c> 的必须是返回句柄的 <see cref="ToolExecutionRun.Client"/>；
+    /// 直接传 <paramref name="innerClient"/> 的话，模型提出的工具调用不会被执行。
+    /// </para>
+    /// <para>
+    /// <see cref="ToolExecutionRun.ToolCompleted"/> 由工具环在执行过程中<b>同步</b>触发，订阅方只应做非阻塞写入；
+    /// 事件携带未截断结果，<see cref="ToolExecutionRun.Traces"/> 留存的是截断版。
+    /// 未知工具名不会触发该事件（回填发生在框架内部、走不到本层），由 <see cref="ToolExecutionRun.UnknownCalls"/> 单独记账。
+    /// </para>
+    /// </remarks>
     ToolExecutionRun Create(IChatClient innerClient, ToolExecutionLimits limits);
 }
 
@@ -182,7 +256,7 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
 
         // 循环本体是 MEA 的 FunctionInvokingChatClient，本仓不自研。
         // 四个选项全部显式赋值：不靠框架隐式默认——升级 MEA 改了默认值时，
-        // 本仓行为不该跟着变（② 的缺口 B）。值由 Runtime.Harness/LoopAssembly 决定。
+        // 本仓行为不该跟着变。值由 Runtime.Harness/LoopAssembly 决定。
         var invoking = new FunctionInvokingChatClient(guard, _loggerFactory, _services)
         {
             MaximumIterationsPerRequest = limits.MaxIterations,

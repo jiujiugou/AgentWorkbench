@@ -75,7 +75,7 @@ public sealed class AgentHarnessService : IAgentHarness
     private readonly IModelRuntime _runtime;        // 单次模型调用语义：超时 / 重试 / 并发闸门 / 用量
     private readonly IToolCatalog _tools;           // 工具目录：按白名单裁剪后的可用工具
     private readonly IToolExecutionPipeline _pipeline; // 工具执行环：把工具调用接进模型循环
-    private readonly IRequestContextComposer _context; // 请求装配：指令 / 片段预算与合成 → ChatOptions
+    private readonly IRequestContextComposer _context; // 请求装配：本轮消息形态 + 指令注入 + 历史 provider
     private readonly ISessionStore _sessions;       // 会话存储：跨 run 的会话快照
     private readonly ISessionRunGate _gate;         // 会话互斥：同一 sessionId 同时只允许一个 run
     private readonly IOptions<MemoryOptions> _memoryOptions;   // 记忆开关（会话是否启用）
@@ -501,12 +501,14 @@ public sealed class AgentHarnessService : IAgentHarness
         // 两者是正交的两维：白名单/审批级别来自配置模块，approver 来自本次 run 的调用方。
         // 结果否决由 DI 提供（领域模块注册），编排层把它透传进本次 run 的限额——
         // 编排层不认识否决的具体内容，只知道"有人可能在工具返回后要求停"。
-        // ② 循环驱动的全部装配决定集中在 LoopAssembly 一处；这里只把 ③ 的预算与本次 run 的
-        // 审批者 / 否决器接进去，不再自己散着填框架选项。两条出口共用这一份 PreparedRun。
+        // 循环驱动的全部装配决定（最大迭代、连续错误上限、并发调用、未知工具终止）集中在 LoopAssembly；
+        // 执行控制（ExecutionControl）提供守卫与迭代预算，这里连同本次 run 的审批者 / 否决器一起接进去，
+        // 不在编排层散着填框架选项。两条出口（阻塞 / 流式）共用这一份 PreparedRun。
         var execution = _pipeline.Create(
             chatClient,
             LoopAssembly.CreateLimits(_loop, guard, request.Approver, _services.GetService<IToolResultVeto>()));
-        // 请求装配统一走 Context 模块：消息形态、指令 / 片段预算与合成都在那里。
+        // 请求装配统一走 Context 模块：只决定本轮消息形态与指令是否注入（停用 / 空指令时为空），
+        // 不包装 IChatClient，也不做片段预算（片段尚无生产调用方）。
         // 注入用 MAF 原生 ChatOptions.Instructions（每轮随请求下发、不写进会话历史），
         // 历史交给 ChatHistoryProvider；本仓不再自写 IChatClient 装饰器，也不挂 AIContextProviders。
         var plan = _context.Compose(new ContextRequest(
@@ -520,8 +522,8 @@ public sealed class AgentHarnessService : IAgentHarness
         var messages = plan.Messages.ToList();
 
         // 会话启用走存储（可跨 run 续接历史），否则用进程内一次性会话（无记忆）。
-        // 这一步的接线口径（StateBag 写 sessionId、作用域绑定、写回时机）与常见故障排查见
-        // docs/core/状态与记忆.md；改动这里之前先读那份文档的「五个决定」。
+        // 快照只保存非历史状态，历史由 ChatHistoryProvider 独立托管；写回在 RunCoreAsync 的 finally
+        // 里做（成功 / 失败 / 取消 / 超时都写），所以这里拿到的 session 要活到整轮结束。
         var sessionFactory = new AgentSessionFactory(agent);
         var session = _memoryOptions.Value.SessionEnabled
             ? await _sessions.GetOrCreateAsync(sessionId, sessionFactory, cancellationToken)

@@ -24,9 +24,15 @@ namespace AgentWorkbench.Webapi.Api;
 [Route("api/harness")]
 public sealed class HarnessController : ControllerBase
 {
+    /// <summary>Harness 门面，只用来取能力位；本控制器不调用 RunAsync。</summary>
     private readonly IAgentHarness _harness;
+
+    /// <summary>执行轨迹读口；回放是应用层用途，所以走读口而不是 Harness 门面。</summary>
     private readonly IExecutionTraceReader _traces;
 
+    /// <summary>注入 Harness 门面与轨迹读口；所有端点只读无副作用。</summary>
+    /// <param name="harness">能力位来源。</param>
+    /// <param name="traces">按 run id 取回执行轨迹的读口。</param>
     public HarnessController(IAgentHarness harness, IExecutionTraceReader traces)
     {
         _harness = harness;
@@ -34,11 +40,16 @@ public sealed class HarnessController : ControllerBase
     }
 
     /// <summary>能力位：loop / llm / context / memory 是否就绪，以及当前可见的工具清单。</summary>
+    /// <param name="cancellationToken">请求取消令牌，透传给能力位查询。</param>
+    /// <returns>200，直接返回 <see cref="IAgentHarness.GetCapabilitiesAsync"/> 的能力位对象。</returns>
     [HttpGet("health")]
     public async Task<IActionResult> Health(CancellationToken cancellationToken)
         => Ok(await _harness.GetCapabilitiesAsync(cancellationToken));
 
     /// <summary>按 run id 读单次运行结果（状态、迭代数、耗时、步骤）。</summary>
+    /// <param name="id">run id；路由约束为 long，非数字不会进到方法。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给轨迹读口。</param>
+    /// <returns>200 映射后的结果视图；没有该 run 时 404。</returns>
     /// <remarks>
     /// 走读口（<see cref="IExecutionTraceReader"/>）而不是 Harness 门面：回放是应用层用途，
     /// 内核只依赖写口。路由与响应形状保持不变。

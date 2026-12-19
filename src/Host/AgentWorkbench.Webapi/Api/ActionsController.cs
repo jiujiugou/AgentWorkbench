@@ -16,20 +16,52 @@ using PortsActionResult = AgentWorkbench.Ports.ActionResult;
 /// 归属只信 Claim：Subject 取当前登录用户，客户端传不了别人的身份（同 CurrentUser 的约定）。
 /// 不做前端页面之外的东西：无管理后台、无通用连接器、无第二个真实动作域。
 /// </summary>
+/// <remarks>
+/// 本控制器全是观察口与人工收口，不新起 run、不新开执行路径：审批/拒绝/托管结束只改判定与记录，
+/// 真正的外部副作用仍只走动作闸那一条。链级能力（flowAudit / settlements / continuation）是可选依赖，
+/// 未装配时对应端点返回空或 404，而不是退化出一个简化实现。
+/// </remarks>
 [ApiController]
 [Route("api/actions")]
 public sealed class ActionsController : ControllerBase
 {
+    /// <summary>动作运行管理：审批、拒绝与审计轨迹。</summary>
     private readonly IActionRunAdmin _service;
+
+    /// <summary>运行状态与检查点存储：读终态、列待审检查点。</summary>
     private readonly IActionRunStore _store;
+
+    /// <summary>当前执行主体来源；收场时主体从登录态取，不信请求体。</summary>
     private readonly IActionSubjectProvider _subjects;
+
+    /// <summary>动作历史读口：追溯页的最近动作列表。</summary>
     private readonly IActionHistoryQuery _history;
+
+    /// <summary>动作集解析器：按动作键找归属域，也是动作目录的数据源。</summary>
     private readonly IActionSetResolver _resolver;
+
+    /// <summary>托管出口：列未处置单、结束托管、读收场结论。</summary>
     private readonly IEscrowExit _escrows;
+
+    /// <summary>可选的链审计读口；未装配时链列表回空、链详情回 404。</summary>
     private readonly IFlowAuditStore? _flowAudit;
+
+    /// <summary>可选的链级收场器；未装配时 settle 回 404。</summary>
     private readonly FlowSettlementGate? _settlements;
+
+    /// <summary>可选的审批后续跑器：审批结果落库后确定性推进挂起流程。</summary>
     private readonly IFlowContinuation? _continuation;
 
+    /// <summary>注入动作闸读写入口与可选的链级能力；后三个依赖允许为 null。</summary>
+    /// <param name="service">审批/拒绝/审计的执行口。</param>
+    /// <param name="store">运行状态与检查点存储。</param>
+    /// <param name="subjects">当前主体来源。</param>
+    /// <param name="history">最近动作历史读口。</param>
+    /// <param name="resolver">动作集解析器。</param>
+    /// <param name="escrows">托管出口。</param>
+    /// <param name="flowAudit">可选：链审计读口。</param>
+    /// <param name="settlements">可选：链级收场器。</param>
+    /// <param name="continuation">可选：审批后确定性续跑器。</param>
     public ActionsController(
         IActionRunAdmin service,
         IActionRunStore store,
@@ -59,6 +91,9 @@ public sealed class ActionsController : ControllerBase
     /// 没有它，追溯页只能靠人记住一个 <c>requestId</c> 才能查，等于没有入口。
     /// 细节（五道闸门结论、外部单号、谁批的）走 <c>/{requestId}/audit</c>，不在这里展开。
     /// </summary>
+    /// <param name="limit">返回条数，默认 50；由仓储决定是否设上限。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给历史读口。</param>
+    /// <returns>200，最近动作摘要数组。</returns>
     [HttpGet]
     public async Task<IActionResult> Recent(
         [FromQuery] int limit = 50,
@@ -74,6 +109,8 @@ public sealed class ActionsController : ControllerBase
     /// 没有它，动作域这一层就只能靠对话碰运气看到「认不认某个动作」。
     /// </para>
     /// </summary>
+    /// <param name="cancellationToken">请求取消令牌，透传给各域的规格列表查询。</param>
+    /// <returns>200，域数组，每个域含 name 与 specs（动作元数据）。</returns>
     [HttpGet("catalog")]
     public async Task<IActionResult> Catalog(CancellationToken cancellationToken)
     {
@@ -110,6 +147,8 @@ public sealed class ActionsController : ControllerBase
     /// 与动作历史的区别：这里按一次运行聚合（chainId），flowId 只表示「哪种业务」；
     /// 同一条流程跑两次会列出两行，各自带自己的步骤与收场决定。
     /// </summary>
+    /// <param name="cancellationToken">请求取消令牌，透传给链审计读口。</param>
+    /// <returns>200，链摘要数组；未装配链审计时为空数组。仅 owner。</returns>
     [HttpGet("flows")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> Flows(CancellationToken cancellationToken)
@@ -136,6 +175,9 @@ public sealed class ActionsController : ControllerBase
     }
 
     /// <summary>按 request_id 查终态；仍在待审时返回 202，不存在返回 404。</summary>
+    /// <param name="requestId">动作请求号。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给状态与托管读口。</param>
+    /// <returns>200 终态 DTO（托管单附 escrowOutcome）；202 仍待审批；404 不存在。</returns>
     [HttpGet("{requestId}")]
     public async Task<IActionResult> Get(string requestId, CancellationToken cancellationToken)
     {
@@ -158,6 +200,9 @@ public sealed class ActionsController : ControllerBase
     }
 
     /// <summary>审计反查：谁 / 何时 / 看到什么 / 依据哪条规则 / 变成什么。</summary>
+    /// <param name="requestId">动作请求号。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给审计读口。</param>
+    /// <returns>200，审计轨迹；不存在的请求由审计读口决定形状。</returns>
     [HttpGet("{requestId}/audit")]
     public async Task<IActionResult> Audit(string requestId, CancellationToken cancellationToken)
         => Ok(await _service.AuditTrailAsync(requestId, cancellationToken));
@@ -176,6 +221,8 @@ public sealed class ActionsController : ControllerBase
     /// <c>RiskLevel</c> 只用于展示与排序，禁止参与放行/拒绝（见 <see cref="RiskLevels"/> 注释）。
     /// </para>
     /// </summary>
+    /// <param name="cancellationToken">请求取消令牌，透传给检查点与规格查询。</param>
+    /// <returns>200，待审决策包数组；规格缺失不阻断列表，displayName 回退为 actionKey。</returns>
     [HttpGet("pending")]
     public async Task<IActionResult> Pending(CancellationToken cancellationToken)
     {
@@ -219,6 +266,9 @@ public sealed class ActionsController : ControllerBase
     /// 续跑在审批结果落库之后，返回体仍是这一单的终态。
     /// </para>
     /// </summary>
+    /// <param name="requestId">待审批的请求号。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给审批与续跑。</param>
+    /// <returns>200 终态 DTO；不是待审状态时 404 not_pending。仅 owner。</returns>
     [HttpPost("{requestId}/approve")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> Approve(string requestId, CancellationToken cancellationToken)
@@ -238,6 +288,10 @@ public sealed class ActionsController : ControllerBase
     /// 人工拒绝：零外部调用，直接进终态；仅 owner 角色可拒。
     /// 若是流程步骤，续跑把这条拒绝态回放给编排，链级记录随之落到 failed（不是一直挂在 suspended）。
     /// </summary>
+    /// <param name="requestId">待审批的请求号。</param>
+    /// <param name="body">可选的请求体，Reason 为拒绝理由；留空用 "rejected by human"。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给拒绝与续跑。</param>
+    /// <returns>200 终态 DTO；不是待审状态时 404 not_pending。仅 owner。</returns>
     [HttpPost("{requestId}/reject")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> Reject(
@@ -270,6 +324,8 @@ public sealed class ActionsController : ControllerBase
     /// 只读视图，<b>不是待办后台</b>：不分派、不通知、不设超时升级。
     /// </para>
     /// </summary>
+    /// <param name="cancellationToken">请求取消令牌，透传给托管读口。</param>
+    /// <returns>200，未处置托管数组，含允许的 outcomes。仅 owner。</returns>
     [HttpGet("escrowed")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> Escrowed(CancellationToken cancellationToken)
@@ -296,6 +352,9 @@ public sealed class ActionsController : ControllerBase
     /// 链级审计（P03/P16）：按链实例号取回一次跨系统运行走过的步骤与终态。
     /// <para>只读索引——不启动 run、不执行动作、也不作为任何执行判据；每一步的五字段仍按 requestId 走 /{requestId}/audit。</para>
     /// </summary>
+    /// <param name="chainId">链实例号。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给链审计读口。</param>
+    /// <returns>200 链详情（含步骤摘要）；未装配或不存在 404 flow_not_found。仅 owner。</returns>
     [HttpGet("flows/{chainId}")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> Flow(string chainId, CancellationToken cancellationToken)
@@ -326,6 +385,9 @@ public sealed class ActionsController : ControllerBase
     /// 补偿仍作为独立动作走五道闸，可能挂起等审批——这里只是发起，不替人点头。
     /// 重复发起以 (chainId, 收场类型) 派生稳定请求号，动作闸的幂等保证只一条补偿。
     /// </summary>
+    /// <param name="chainId">要收场的链实例号。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给收场器。</param>
+    /// <returns>200 收场决定（含补偿请求号）；链不存在 404；无权 403；未装配收场器 404。仅 owner。</returns>
     [HttpPost("flows/{chainId}/settle")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> SettleFlow(string chainId, CancellationToken cancellationToken)
@@ -361,6 +423,10 @@ public sealed class ActionsController : ControllerBase
     /// </para>
     /// <para>仅 owner：托管的收场是承担后果，不是日常操作。重复结束返回 404 <c>not_escrow</c>。</para>
     /// </summary>
+    /// <param name="requestId">托管单的请求号。</param>
+    /// <param name="body">Outcome（取值见 EscrowOutcomes）与 Reason；Outcome 必填，Reason 原样进审计。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给托管出口。</param>
+    /// <returns>200 终态 DTO；Outcome 缺失 400；不是托管单 404；无逆向动作 422。仅 owner。</returns>
     [HttpPost("{requestId}/escrow")]
     [Authorize(Roles = "owner")]
     public async Task<IActionResult> CloseEscrow(
@@ -392,23 +458,38 @@ public sealed class ActionsController : ControllerBase
         return Ok(ToDto(result, await _escrows.LoadOutcomeAsync(requestId, cancellationToken)));
     }
 
+    /// <summary>把 Ports 的执行结果裁成对外 DTO；托管单额外带人给出的 escrowOutcome。</summary>
+    /// <param name="result">动作闸返回的执行结果。</param>
+    /// <param name="escrowOutcome">托管收场结论；只有 escrowed 单才传。</param>
+    /// <returns>统一的 <see cref="ActionResultDto"/>。</returns>
     private static ActionResultDto ToDto(PortsActionResult result, string? escrowOutcome = null)
         => new(result.RequestId, result.Status, result.Code, result.ExternalId, result.ErrorCode,
             result.Data, escrowOutcome);
 }
 
+/// <summary>拒绝请求体：只有可选的理由。</summary>
+/// <param name="Reason">拒绝理由；留空时服务端写 "rejected by human"。</param>
 public sealed record ActionRejectBody(string? Reason);
 
 /// <summary>
 /// 结束一条托管。<c>Outcome</c> 取值见 <see cref="EscrowOutcomes"/>；
 /// <c>Reason</c> 会原样进审计，是「依据什么」那一格——写给下一个接手的人看。
 /// </summary>
+/// <param name="Outcome">收场方式，必填；由底座规则决定哪些值合法。</param>
+/// <param name="Reason">人类可读的依据；留空时服务端写 "closed without reason"。</param>
 public sealed record EscrowCloseBody(string? Outcome, string? Reason);
 
 /// <summary>
 /// 结果 DTO。<c>EscrowOutcome</c> 只在托管单上有意义：
 /// 空 = 仍待处置；有值 = 已由人结束，但<b>状态仍是 escrowed</b>——人的结论不改写业务成没成。
 /// </summary>
+/// <param name="RequestId">动作请求号。</param>
+/// <param name="Status">执行状态；托管单恒为 escrowed。</param>
+/// <param name="Code">判定码（如拒绝/审批原因）。</param>
+/// <param name="ExternalId">对方系统里的业务键；可能没有。</param>
+/// <param name="ErrorCode">失败分类码；成功时为 null。</param>
+/// <param name="Data">执行返回的原始 JSON 数据。</param>
+/// <param name="EscrowOutcome">托管收场结论；非托管单为 null。</param>
 public sealed record ActionResultDto(
     string RequestId,
     string Status,

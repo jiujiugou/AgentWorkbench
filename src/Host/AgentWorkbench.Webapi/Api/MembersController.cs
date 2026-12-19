@@ -8,6 +8,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentWorkbench.Webapi.Api;
 
+/// <summary>建号请求体。租户归属不接受客户端提供，只从当前登录态的 Claim 取。</summary>
+/// <param name="UserName">登录名，必填；方法内 Trim，查重按 Identity 的规范化规则。</param>
+/// <param name="DisplayName">显示名，可空；留空回退为登录名。</param>
+/// <param name="Email">邮箱，可空；留空存 null，不强制。</param>
+/// <param name="Password">初始明文口令，必填；只在这一步传给 Identity，不写日志、不回显。</param>
+/// <param name="Role">角色，可空；留空默认 member；只允许 admin/member，owner 不可经接口授予。</param>
 public sealed record CreateMemberBody(
     string? UserName,
     string? DisplayName,
@@ -15,6 +21,9 @@ public sealed record CreateMemberBody(
     string? Password,
     string? Role);
 
+/// <summary>改资料/改角色请求体。两个字段都可空，留空表示「不改这一项」。</summary>
+/// <param name="DisplayName">新显示名；空白表示不改。</param>
+/// <param name="Role">新角色；空白表示不改，非空白必须是 admin 或 member。</param>
 public sealed record UpdateMemberBody(string? DisplayName, string? Role);
 
 /// <summary>
@@ -50,15 +59,25 @@ public sealed class MembersController : ControllerBase
     /// <summary>允许通过接口授予的角色。owner 刻意不在其中。</summary>
     private static readonly string[] AssignableRoles = ["admin", "member"];
 
+    /// <summary>Identity 用户管理器：建号、查号、改资料、改角色、撤销会话都经它。</summary>
     private readonly UserManager<AppUser> _users;
+
+    /// <summary>审计日志：记录建号、停用/恢复与加角色失败；不记录口令。</summary>
     private readonly ILogger<MembersController> _logger;
 
+    /// <summary>注入用户管理器与日志；租户归属一律从 ClaimsPrincipal 现取。</summary>
+    /// <param name="users">ASP.NET Core Identity 的用户管理器。</param>
+    /// <param name="logger">操作日志出口。</param>
     public MembersController(UserManager<AppUser> users, ILogger<MembersController> logger)
     {
         _users = users;
         _logger = logger;
     }
 
+    /// <summary>
+    /// 列出当前租户下的全部成员，按登录名排序；只返回视图字段，不返回密码哈希或安全标记。
+    /// </summary>
+    /// <returns>成员视图数组（id、userName、displayName、email、role、status、tenantId、createdAt）。</returns>
     [HttpGet]
     public async Task<IActionResult> List()
     {
@@ -75,6 +94,11 @@ public sealed class MembersController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// 直接建号并挂角色：先查重再建，加角色失败则回滚删号，避免留下能登录但没角色的半成品账号。
+    /// </summary>
+    /// <param name="body">登录名、显示名、邮箱、初始口令与角色；租户从 Claim 取，不读请求体。</param>
+    /// <returns>成功 200 成员视图；登录名已存在 409；参数非法或建号失败 400；加角色失败 500。</returns>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CreateMemberBody body)
     {
@@ -128,6 +152,13 @@ public sealed class MembersController : ControllerBase
         return Ok(await ToViewAsync(user));
     }
 
+    /// <summary>
+    /// 改显示名和/或角色；owner 账号一律拒绝修改。角色变更会先摘旧角色再挂新角色，并换 SecurityStamp
+    /// 让已签发 Cookie 里的旧角色 Claim 在下一轮校验时失效。
+    /// </summary>
+    /// <param name="id">目标用户 Id；不属于当前租户按不存在处理（404）。</param>
+    /// <param name="body">新显示名与/或新角色；字段留空表示不改该项。</param>
+    /// <returns>成功 200 成员视图；目标不存在 404；目标为 owner 403；参数非法 400；Identity 操作失败 400/500。</returns>
     [HttpPatch("{id}")]
     public async Task<IActionResult> Update(string id, [FromBody] UpdateMemberBody body)
     {
@@ -172,12 +203,23 @@ public sealed class MembersController : ControllerBase
         return Ok(await ToViewAsync(target));
     }
 
+    /// <summary>停用成员：写 IsActive=false 并换 SecurityStamp，使旧 Cookie 在下一轮校验时失效。</summary>
+    /// <param name="id">目标用户 Id；不属于当前租户返回 404。</param>
+    /// <returns>成功或本来就已停用 204；目标为 owner 403。</returns>
+    /// <remarks>不承诺「立即踢线」：生效时间取决于 SecurityStampValidator 的验证间隔。</remarks>
     [HttpPost("{id}/disable")]
     public Task<IActionResult> Disable(string id) => SetActiveAsync(id, false);
 
+    /// <summary>恢复成员：写 IsActive=true；不换 stamp（恢复不需要让旧会话失效）。</summary>
+    /// <param name="id">目标用户 Id；不属于当前租户返回 404。</param>
+    /// <returns>成功或本来就已启用 204；目标为 owner 403。</returns>
     [HttpPost("{id}/enable")]
     public Task<IActionResult> Enable(string id) => SetActiveAsync(id, true);
 
+    /// <summary>停用/恢复的共用实现：租户内定位、挡 owner、按目标状态决定是否换 stamp。</summary>
+    /// <param name="id">目标用户 Id；不属于当前租户按不存在处理。</param>
+    /// <param name="active">true 恢复，false 停用；与当前值相同时不做任何写操作。</param>
+    /// <returns>204 表示已完成或无需变更；404 目标不存在；403 目标是 owner；400 更新失败。</returns>
     private async Task<IActionResult> SetActiveAsync(string id, bool active)
     {
         var target = await FindInTenantAsync(id);
@@ -202,6 +244,8 @@ public sealed class MembersController : ControllerBase
     }
 
     /// <summary>按 id 在当前租户内找；找不到与不属于本租户一律返回 null（对外都是 404）。</summary>
+    /// <param name="id">目标用户 Id。</param>
+    /// <returns>属于当前租户的用户实体；否则 null。</returns>
     private async Task<AppUser?> FindInTenantAsync(string id)
     {
         var (tenantId, _) = User.Owner();
@@ -209,8 +253,15 @@ public sealed class MembersController : ControllerBase
         return user is not null && string.Equals(user.TenantId, tenantId, StringComparison.Ordinal) ? user : null;
     }
 
+    /// <summary>判断目标是否拥有 owner 角色；owner 是所有写操作的禁改对象。</summary>
+    /// <param name="roles">从 Identity 读到的目标角色列表。</param>
+    /// <returns>含 owner 返回 true，否则 false。</returns>
     private static bool IsOwner(IList<string> roles) => roles.Contains("owner", StringComparer.Ordinal);
 
+    /// <summary>把用户实体与角色拼成成员列表/详情用的视图；status 由 IsActive 派生。</summary>
+    /// <param name="user">当前租户内的用户实体。</param>
+    /// <returns>成员视图匿名对象。</returns>
+    /// <remarks>role 取 FirstOrDefault 并兜底 member，与 Identity 允许多角色的现状相容。</remarks>
     private async Task<object> ToViewAsync(AppUser user)
     {
         var roles = await _users.GetRolesAsync(user);
@@ -228,6 +279,8 @@ public sealed class MembersController : ControllerBase
     }
 
     /// <summary>把 IdentityResult 翻成一句能给人看的话，不把 ErrorCode 直接抛给界面。</summary>
+    /// <param name="result">Identity 操作返回的判定结果，可能成功也可能失败。</param>
+    /// <returns>去重后的错误描述（分号连接）；成功时为空串；没有描述时兜底“操作未完成。”。</returns>
     private static string Describe(IdentityResult result)
     {
         if (result.Succeeded) return string.Empty;

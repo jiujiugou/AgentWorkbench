@@ -80,6 +80,8 @@ function view(c: ActionCard): View {
     case 'succeeded':
       return { label: '已执行', tone: 'ok', hint: '外部系统已接受。', needsHuman: false }
     case 'rejected':
+      if (c.code === 'permission_denied')
+        return { label: '被拒绝', tone: 'bad', hint: '权限闸拒绝，外部系统零调用。', needsHuman: false }
       return { label: '被拒绝', tone: 'bad', hint: c.code ? `原因码 ${c.code}` : '校验未通过，零外部调用。', needsHuman: false }
     case 'failed':
       return { label: '执行失败', tone: 'bad', hint: c.code ? `原因码 ${c.code}` : '', needsHuman: false }

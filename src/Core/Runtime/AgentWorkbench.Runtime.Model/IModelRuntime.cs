@@ -15,6 +15,9 @@ public interface IModelRuntime
     /// <param name="innerClient">Providers 产出的真实客户端。</param>
     /// <returns>
     /// 装饰后的客户端；若传入的已是本模块包装过的实例，则原样返回，避免重复叠加超时 / 重试 / 闸门。
+    /// 返回实例同时实现 <see cref="IModelUsageSource"/>（读取<b>本实例</b>累计用量），
+    /// 供一次 run 的预算判定读取「这次 run 自己发过多少」；调用方若在它外面再套一层不实现该接口的装饰，
+    /// <c>is IModelUsageSource</c> 会静默失配，预算退回进程级读数（<see cref="GetUsage"/>），别的 run 会混进来。
     /// </returns>
     IChatClient Wrap(IChatClient innerClient);
 

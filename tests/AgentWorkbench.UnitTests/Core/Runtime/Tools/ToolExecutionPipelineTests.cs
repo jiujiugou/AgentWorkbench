@@ -8,9 +8,8 @@ using Xunit;
 
 namespace AgentWorkbench.UnitTests.Core.Runtime.Tools;
 
-// 按被测类组织：一个类一个文件。方法按行为分组，与文档小节的对应关系写在
-// docs/kb/contracts/tools.toml 的 evidence.cases 里，不在文件头重复一遍。
-// 两条共同纪律：每条先给不触发的绿对照，防止断言恒真；每个注释写明改哪里会红。
+// 按被测对象组织：一个文件一个被验对象。方法按行为分组，用例名本身就是判据名。
+// 两条共同纪律：核心判定先给不触发的绿对照，防止断言恒真；注释写明改哪里会红。
 
 /// <summary>
 /// ToolExecutionPipeline：工具调用进入实现之前的全部控制——开账、守卫、校验、审批、

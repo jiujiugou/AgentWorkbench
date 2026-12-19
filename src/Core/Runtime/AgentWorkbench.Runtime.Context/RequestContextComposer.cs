@@ -8,7 +8,7 @@ namespace AgentWorkbench.Runtime.Context;
 /// 只剩两件 MAF 不给的判定：本轮输入的消息形态、以及「停用 / 空指令时不注入」。
 /// 指令形态交给 <c>ChatOptions.Instructions</c>，历史交给 <c>ChatHistoryProvider</c>，
 /// 本类不包装任何 <c>IChatClient</c>，也不做片段预算——片段还没有任何生产调用方，
-/// 等接进 run 时再加（见 docs/core/请求装配.md 第六节）。
+/// 等接进 run 时再加（见 docs/core/请求装配.md）。
 /// </remarks>
 internal sealed class RequestContextComposer(IOptions<ContextOptions> options, ChatHistoryProvider history)
     : IRequestContextComposer

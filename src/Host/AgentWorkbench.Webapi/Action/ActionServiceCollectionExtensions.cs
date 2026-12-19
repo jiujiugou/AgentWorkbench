@@ -70,6 +70,19 @@ public static class ActionServiceCollectionExtensions
         services.AddSingleton<IActionOriginProvider>(sp => sp.GetRequiredService<ActionSubjectProvider>());
         services.AddSingleton<IActionSubjectScope>(sp => sp.GetRequiredService<ActionSubjectProvider>());
 
+        // Dolibarr 权限快照（仅显式 remote 模式）：后台读对方权限位，第 2 道闸只读内存快照。
+        // 默认不注册 → DolibarrActionSet 走原有本地白名单，运行时行为不变。
+        if (IsDolibarrRemotePermissions(configuration))
+        {
+            services.AddSingleton<DolibarrPermissionSnapshot>();
+            services.AddSingleton<DolibarrRightsReader>(_ =>
+            {
+                var options = ReadDolibarrOptions(configuration);
+                return new DolibarrRightsReader(options.IsConfigured ? new HttpDolibarrTransport(options) : null);
+            });
+            services.AddHostedService<DolibarrPermissionRefreshWorker>();
+        }
+
         if (UseSqliteStore(configuration))
         {
             // 只换存储介质：五道网关、ActionRunService 的顺序与失败默认一概不动。
@@ -253,7 +266,7 @@ public static class ActionServiceCollectionExtensions
             return new GiteaActionSet(ReadGiteaOptions(configuration));
 
         if (string.Equals(name, DolibarrActionSetName, StringComparison.OrdinalIgnoreCase))
-            return new DolibarrActionSet(ReadDolibarrOptions(configuration));
+            return CreateDolibarrActionSet(configuration, services);
 
         if (string.Equals(name, OdooHrActionSetName, StringComparison.OrdinalIgnoreCase))
             return new OdooHrActionSet(ReadOdooHrOptions(configuration));
@@ -284,7 +297,7 @@ public static class ActionServiceCollectionExtensions
             return new GiteaActionSet(ReadGiteaOptions(configuration));
 
         if (string.Equals(name, DolibarrActionSetName, StringComparison.OrdinalIgnoreCase))
-            return new DolibarrActionSet(ReadDolibarrOptions(configuration));
+            return CreateDolibarrActionSet(configuration, services);
 
         if (string.Equals(name, OdooHrActionSetName, StringComparison.OrdinalIgnoreCase))
             return new OdooHrActionSet(ReadOdooHrOptions(configuration));
@@ -367,6 +380,25 @@ public static class ActionServiceCollectionExtensions
             TimeoutSeconds: ReadInt(configuration["Actions:Dolibarr:TimeoutSeconds"], 15),
             // 写能力默认关闭：显式配 true 才开，且开了仍要人工审批。
             AllowWrites: ReadBool(configuration["Actions:Dolibarr:AllowWrites"]));
+    }
+
+    /// <summary>Dolibarr 权限判据是否来自对方系统（显式 remote 才开；默认本地白名单）。</summary>
+    private static bool IsDolibarrRemotePermissions(IConfiguration configuration)
+        => string.Equals(
+            configuration[DolibarrPermissionRefreshWorker.ModeConfigKey],
+            "remote",
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 创建一个 Dolibarr 域。remote 模式下把绑定在 DI 里的同一份权限快照装进 PDP；
+    /// 其余情况（未注册快照 / 本地模式）构造与从前完全一致。
+    /// </summary>
+    private static IActionSet CreateDolibarrActionSet(IConfiguration configuration, IServiceProvider services)
+    {
+        var snapshot = services.GetService<DolibarrPermissionSnapshot>();
+        var ttl = TimeSpan.FromSeconds(ReadInt(
+            configuration[DolibarrPermissionRefreshWorker.TtlConfigKey], 60));
+        return new DolibarrActionSet(ReadDolibarrOptions(configuration), null, snapshot, ttl);
     }
 
     /// <summary>

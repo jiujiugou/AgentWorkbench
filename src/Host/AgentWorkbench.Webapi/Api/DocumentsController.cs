@@ -18,17 +18,43 @@ using Microsoft.Extensions.Options;
 
 namespace AgentWorkbench.Webapi.Api;
 
+/// <summary>
+/// 文档摄取与切片查看口：上传、列表、页/块查看、重解析、下载与删除。
+/// </summary>
+/// <remarks>
+/// 这是 v1 冻结的知识库壳体，不计项目进度；写操作（上传/重解析/删除）限 owner、admin。
+/// 删除的次序是硬约束：先清索引再删记录——反过来会留下「列表看不见、检索却命中」的幽灵，
+/// 且没有入口再清一次。
+/// </remarks>
 [ApiController]
 [Route("api/documents")]
 public sealed class DocumentsController : ControllerBase
 {
+    /// <summary>文档记录仓储：元数据、页、块、向量计数与状态更新。</summary>
     private readonly IDocumentRepository _repository;
+
+    /// <summary>摄取服务：把上传流切片、落库并投递解析队列；返回 Accepted 而非同步完成。</summary>
     private readonly DocumentIngestionService _ingestion;
+
+    /// <summary>解析队列：重解析时把文档重新排入后台处理。</summary>
     private readonly IDocumentParseQueue _queue;
+
+    /// <summary>知识引擎：删除文档时清 FTS 与向量索引。</summary>
     private readonly IKnowledgeEngine _knowledge;
+
+    /// <summary>存储配置快照，这里只读 MaxFileBytes 做上传大小校验。</summary>
     private readonly StorageOptions _options;
+
+    /// <summary>操作日志：拒收原因、开始/完成耗时与删除中止原因；不记文件内容。</summary>
     private readonly ILogger<DocumentsController> _logger;
 
+    /// <summary>注入仓储、摄取服务、解析队列、知识引擎、配置与日志。</summary>
+    /// <param name="repository">文档元数据与页/块读写入口。</param>
+    /// <param name="ingestion">上传流的摄取服务。</param>
+    /// <param name="queue">后台解析队列。</param>
+    /// <param name="knowledge">用于删除时清索引的知识引擎。</param>
+    /// <param name="options">IOptions 包装的存储配置，构造时取 Value 固定快照。</param>
+    /// <param name="logger">日志出口。</param>
     public DocumentsController(
         IDocumentRepository repository,
         DocumentIngestionService ingestion,
@@ -45,6 +71,13 @@ public sealed class DocumentsController : ControllerBase
         _logger = logger;
     }
 
+    /// <summary>
+    /// 上传文档并排入解析队列：四种拒收（无 file 字段 / 空文件 / 格式不支持 / 超限）各有稳定 code，
+    /// 判序也是契约——先判有没有文件，再判内容，最后判大小。
+    /// </summary>
+    /// <param name="file">multipart 文件；PDF/TXT/MD/JSON，上限由 StorageOptions.MaxFileBytes 与 64MB 请求限制共同约束。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给摄取服务。</param>
+    /// <returns>202 Accepted + 文档 DTO（此时通常仍是 Pending，解析异步进行）；拒收返回 400 + ApiError。</returns>
     [HttpPost]
     [RequestSizeLimit(64L * 1024 * 1024)]
     [Authorize(Roles = "owner,admin")]
@@ -90,6 +123,9 @@ public sealed class DocumentsController : ControllerBase
         return Accepted(ToDto(document));
     }
 
+    /// <summary>列出全部文档，逐条附带块数与向量数；只读。</summary>
+    /// <param name="cancellationToken">请求取消令牌，透传给仓储。</param>
+    /// <returns>200，文档 DTO 数组（含 indexState 描述）。</returns>
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken cancellationToken)
     {
@@ -105,6 +141,10 @@ public sealed class DocumentsController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>按 id 取单个文档，附块数与向量数。</summary>
+    /// <param name="id">文档 Id。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给仓储。</param>
+    /// <returns>200 文档 DTO；不存在 404。</returns>
     [HttpGet("{id}")]
     public async Task<IActionResult> Get(string id, CancellationToken cancellationToken)
     {
@@ -119,6 +159,10 @@ public sealed class DocumentsController : ControllerBase
         return Ok(ToDto(document, await _repository.CountChunksAsync(id), await _repository.CountVectorsAsync(id)));
     }
 
+    /// <summary>查看文档的逐页文本：原始文本与清洗后文本并列，供核对切片质量。</summary>
+    /// <param name="id">文档 Id。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给仓储。</param>
+    /// <returns>200，页数组（pageNo、rawText、cleanedText）；没有页时为空数组。</returns>
     [HttpGet("{id}/pages")]
     public async Task<IActionResult> Pages(string id, CancellationToken cancellationToken)
     {
@@ -133,6 +177,10 @@ public sealed class DocumentsController : ControllerBase
         }));
     }
 
+    /// <summary>查看文档切片：序号、页码范围、标题、正文与字符数。</summary>
+    /// <param name="id">文档 Id。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给仓储。</param>
+    /// <returns>200，块数组；没有块时为空数组。</returns>
     [HttpGet("{id}/chunks")]
     public async Task<IActionResult> Chunks(string id, CancellationToken cancellationToken)
     {
@@ -150,6 +198,10 @@ public sealed class DocumentsController : ControllerBase
         }));
     }
 
+    /// <summary>把状态重置为 Pending 并重新入队；不在此处同步解析。</summary>
+    /// <param name="id">文档 Id。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给队列。</param>
+    /// <returns>202 Accepted + 新状态；文档不存在 404。仅 owner/admin。</returns>
     [HttpPost("{id}/reparse")]
     [Authorize(Roles = "owner,admin")]
     public async Task<IActionResult> Reparse(string id, CancellationToken cancellationToken)
@@ -168,6 +220,13 @@ public sealed class DocumentsController : ControllerBase
         return Accepted(new { id, status = DocumentStatus.Pending });
     }
 
+    /// <summary>
+    /// 删除文档：先清索引再删记录，索引没清干净就中止并返回残留计数，保留记录避免幽灵命中。
+    /// 最后尝试删磁盘文件，失败只记警告——记录与索引已一致，残留文件只是磁盘垃圾。
+    /// </summary>
+    /// <param name="id">文档 Id。</param>
+    /// <param name="cancellationToken">请求取消令牌，透传给索引清理。</param>
+    /// <returns>204 删除成功；不存在 404；索引未清干净 409 + ftsRemaining/vectorsRemaining。仅 owner/admin。</returns>
     [HttpDelete("{id}")]
     [Authorize(Roles = "owner,admin")]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
@@ -219,6 +278,11 @@ public sealed class DocumentsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>按 id 下载已存的 PDF 文件；只认磁盘上真实存在的路径。</summary>
+    /// <param name="id">文档 Id。</param>
+    /// <param name="cancellationToken">请求取消令牌，此处仅保留签名一致性。</param>
+    /// <returns>200 文件流（application/pdf，文件名为原始名）；记录或文件不存在 404。</returns>
+    /// <remarks>响应 Content-Type 固定为 application/pdf，即使上传的是 TXT/MD/JSON。</remarks>
     [HttpGet("{id}/file")]
     public async Task<IActionResult> Download(string id, CancellationToken cancellationToken)
     {
@@ -233,6 +297,11 @@ public sealed class DocumentsController : ControllerBase
         return PhysicalFile(document.StoredPath, "application/pdf", document.FileName);
     }
 
+    /// <summary>把文档实体统一裁成列表/详情用的 DTO；indexState 由状态 + 块数 + 向量数派生。</summary>
+    /// <param name="document">文档实体。</param>
+    /// <param name="chunkCount">块数；列表与详情才传，上传响应留空。</param>
+    /// <param name="vectorCount">向量数；默认 0。</param>
+    /// <returns>文档 DTO 匿名对象，含 apiKey 之外的全部展示字段。</returns>
     private static object ToDto(DocumentRecord document, int? chunkCount = null, int vectorCount = 0) => new
     {
         id = document.Id,

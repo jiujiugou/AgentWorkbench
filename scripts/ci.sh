@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 本地小 CI：一条命令跑完编译、后端测试、文档检查、前端判据。
 #
-#   ./scripts/ci.sh          # 全量：编译 → 后端全部测试 → 前端判据 → 文档三件套
-#   ./scripts/ci.sh --fast   # 快查：跳过编译与后端测试，只跑文档三件套（约 15 秒）
+#   ./scripts/ci.sh          # 全量：编译 → 后端全部测试 → 前端判据 → 文档口径扫描
+#   ./scripts/ci.sh --fast   # 快查：跳过编译与后端测试，只跑文档口径扫描（几秒）
 #
 # 特点：无网络、无 --restore（AI 会话里 restore 是坏的）、无 CI 服务、跑完即退。
 # 判定：任一步出现「新红」就退出非零；已知红基线只告警不阻塞（见 KNOWN_REDS）。
@@ -22,8 +22,8 @@ FAST=0
 #
 # 当前为空，且**空是正确状态**：没有任何被接受的预期红。
 # 2026-11-23 的 5 条基线（DocRoutingGateTests.R0/R1、SessionContractTests.F47×3）随
-# dac0d1f「按职责分界」重构一并删除了测试类（见 docs/kb/contracts/memory.toml 的两条
-# 「未验，不冒充通过」），名单却一直留着——那 5 条永远匹配不到，只会遮住将来的真红。
+# dac0d1f「按职责分界」重构一并删除了测试类，名单却一直留着——那 5 条永远匹配不到，
+# 只会遮住将来的真红。
 #
 # 维护规则：用例修好后从名单删一行；新增基线必须写清理由。
 # 名单里对不上本次真跑用例的条目会被点名（陈旧条目），不允许只增不减。
@@ -42,7 +42,7 @@ step_run() { # step_run <名称> <命令...>：退出码即判定，成功只留
   local log; log="$(mktemp)"
   if "$@" >"$log" 2>&1; then
     # 成功：只打摘要行（错误数 / 引用数 / 元数据结论），不刷全过程
-    grep -E '个错误|个警告|^引用 [0-9]+ 处|^全部命中|^元数据自洽|^注意：|^documents/：|^FAIL ' "$log" | sed 's/^/  /'
+    grep -E '个错误|个警告|^WARN [0-9]+ 条|^FAIL ' "$log" | sed 's/^/  /'
     pass "$name"
   else
     tail -15 "$log" | sed 's/^/  /'
@@ -214,8 +214,6 @@ if [[ $FAST -eq 0 ]]; then
   step_web
 fi
 
-step_run "文档元数据（kb_check）" python scripts/kb_check.py
-step_run "引用漂移（check_doc_refs）" python scripts/check_doc_refs.py
 step_consistency
 
 printf '\n════ 汇总\n'

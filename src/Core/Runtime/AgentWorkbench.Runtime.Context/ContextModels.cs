@@ -7,7 +7,7 @@ namespace AgentWorkbench.Runtime.Context;
 /// <param name="Instructions">run 级系统指令（人格 / 引用规范）；交给 <c>ChatOptions.Instructions</c>。</param>
 /// <remarks>
 /// 只有这两项。历史由 MAF 的 <c>ChatHistoryProvider</c> 托管，参考片段尚未接进真实 run——
-/// 两者都不该出现在请求装配的输入里（见 docs/core/请求装配.md 第六节）。
+/// 两者都不该出现在请求装配的输入里（见 docs/core/请求装配.md）。
 /// </remarks>
 public sealed record ContextRequest(string Input, string? Instructions = null);
 

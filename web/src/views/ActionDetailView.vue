@@ -149,6 +149,26 @@ function gateTag(outcome: string | null): { text: string; type: 'success' | 'dan
   return { text: outcome, type: 'success' }
 }
 
+/**
+ * 闸门理由给人类读的注解。只翻译**已知的权限闸理由**（原文仍放在 title 里可核对），
+ * 其余原样显示——界面不猜服务端没说过的话。
+ */
+function gateReason(stage: string, raw: string | null | undefined): string {
+  if (!raw) return '—'
+  if (stage !== 'permission') return raw
+  if (raw === 'permission_snapshot_unavailable')
+    return '未取到有效权限快照（快照缺失、过期或刷新失败），按拒绝处理'
+  if (raw.startsWith('subject lacks dolibarr right '))
+    return `对方系统权限位不足：${raw.slice('subject lacks dolibarr right '.length)}`
+  if (raw === 'subject inactive in dolibarr')
+    return '该主体在对方系统中已停用'
+  if (raw.startsWith('subject holds dolibarr right '))
+    return `对方系统权限位通过：${raw.slice('subject holds dolibarr right '.length).replace(' (snapshot)', '')}`
+  if (raw.startsWith('subject is dolibarr administrator'))
+    return '对方系统管理员（权限位快照）'
+  return raw
+}
+
 onMounted(load)
 watch(requestId, load)
 </script>
@@ -212,7 +232,7 @@ watch(requestId, load)
               <el-tag size="small" :type="gateTag(g.event?.outcome ?? null).type">
                 {{ gateTag(g.event?.outcome ?? null).text }}
               </el-tag>
-              <span class="ad-gate-reason">{{ g.event?.result ?? '—' }}</span>
+              <span class="ad-gate-reason" :title="g.event?.result ?? ''">{{ gateReason(g.stage, g.event?.result) }}</span>
               <span class="ad-gate-at">{{ fmtTime(g.event?.at ?? null) }}</span>
             </li>
           </ul>

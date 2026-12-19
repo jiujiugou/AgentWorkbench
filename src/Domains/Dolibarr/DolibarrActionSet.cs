@@ -11,12 +11,15 @@ public sealed class DolibarrActionSet : IActionSet
     {
     }
 
-    public DolibarrActionSet(DolibarrOptions options, IDolibarrTransport? transport = null)
+    public DolibarrActionSet(DolibarrOptions options, IDolibarrTransport? transport = null,
+        DolibarrPermissionSnapshot? permissionSnapshot = null, TimeSpan? permissionTtl = null)
     {
         Options = options;
         Adapter = new DolibarrAdapter(options, transport);
         ApprovalGate = new DolibarrApprovalGate();
-        Pdp = new DolibarrPermissionPdp();
+        Pdp = permissionSnapshot is null
+            ? new DolibarrPermissionPdp()
+            : new DolibarrPermissionPdp(permissionSnapshot, permissionTtl ?? TimeSpan.FromSeconds(60));
         Rule = new DolibarrBusinessRule();
         SchemaValidator = new DolibarrSchemaValidator();
         Registry = new DolibarrActionSpecRegistry();

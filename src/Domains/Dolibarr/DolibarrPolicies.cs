@@ -93,11 +93,41 @@ public sealed class DolibarrSchemaValidator : ISchemaValidator
 }
 
 /// <summary>
-/// 第 2 道：唯一 PDP。真实 Dolibarr 侧还有一层「用户 → 权限位」的判定，
-/// 本 PDP 是我们侧的前置判定：两侧都拒绝才安全。
+/// 第 2 道：唯一 PDP。两种判据来源，二选一装进构造：
+/// <list type="bullet">
+/// <item>无参构造 = 本地白名单（默认，演示与单测沿用；不产生任何 I/O）；</item>
+/// <item>传入 <see cref="DolibarrPermissionSnapshot"/> = 按 Dolibarr 自己读回的权限位判。
+/// 闸内<b>只读内存快照，零外部调用</b>；快照缺失、过期或刷新失败一律拒绝。</item>
+/// </list>
+/// 真实 Dolibarr 侧执行时仍有自己一层权限判定，两侧都拒绝才安全。
 /// </summary>
 public sealed class DolibarrPermissionPdp : IPermissionQuery
 {
+    /// <summary>远程快照模式下，拿不到有效快照时的拒绝理由。</summary>
+    public const string SnapshotUnavailableReason = "permission_snapshot_unavailable";
+
+    private readonly DolibarrPermissionSnapshot? _snapshot;
+    private readonly TimeSpan _snapshotTtl;
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>本地白名单模式（默认）。</summary>
+    public DolibarrPermissionPdp()
+    {
+        _snapshot = null;
+        _snapshotTtl = TimeSpan.Zero;
+        _timeProvider = TimeProvider.System;
+    }
+
+    /// <summary>远程快照模式：判定只读快照，不发起外部调用。</summary>
+    public DolibarrPermissionPdp(DolibarrPermissionSnapshot snapshot, TimeSpan snapshotTtl, TimeProvider? timeProvider = null)
+    {
+        _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
+        if (snapshotTtl <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(snapshotTtl), "snapshot TTL must be positive");
+        _snapshotTtl = snapshotTtl;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
     public bool DenyAll { get; set; }
 
     /// <summary>读能力只要求属于 AllowedSubjects；写能力还要在 AllowedWriters 里。</summary>
@@ -109,6 +139,9 @@ public sealed class DolibarrPermissionPdp : IPermissionQuery
 
     public ValueTask<PermissionDecision> QueryAsync(PermissionQuery query, CancellationToken ct)
     {
+        if (_snapshot is not null)
+            return ValueTask.FromResult(EvaluateFromSnapshot(query));
+
         if (DenyAll || !AllowedSubjects.Contains(query.Subject))
             return ValueTask.FromResult(new PermissionDecision(false, "subject has no dolibarr capability"));
 
@@ -118,6 +151,51 @@ public sealed class DolibarrPermissionPdp : IPermissionQuery
 
         return ValueTask.FromResult(new PermissionDecision(true, "subject holds dolibarr capability"));
     }
+
+    private PermissionDecision EvaluateFromSnapshot(PermissionQuery query)
+    {
+        if (DenyAll)
+            return new PermissionDecision(false, "subject has no dolibarr capability");
+
+        if (!_snapshot!.TryGet(query.Subject, _timeProvider.GetUtcNow(), _snapshotTtl, out var rights))
+            return new PermissionDecision(false, SnapshotUnavailableReason);
+
+        if (!rights.IsActive)
+            return new PermissionDecision(false, "subject inactive in dolibarr");
+
+        var flag = DolibarrRights.RequiredFlag(query.ActionKey);
+        if (flag is null)
+            return new PermissionDecision(false, $"unknown capability: {query.ActionKey}");
+
+        if (rights.IsAdmin)
+            return new PermissionDecision(true, "subject is dolibarr administrator (snapshot)");
+
+        return rights.Has(flag)
+            ? new PermissionDecision(true, $"subject holds dolibarr right {flag} (snapshot)")
+            : new PermissionDecision(false, $"subject lacks dolibarr right {flag}");
+    }
+}
+
+/// <summary>
+/// 动作键 → Dolibarr 自身权限位（<c>rights</c> 树里需要的那一片）。
+/// 取值来自 Dolibarr 源码里各 API 端点的 <c>hasRight</c> 判定，不是猜的：
+/// 供应商订单与收货的 validate 端点要的都是 <c>creer</c>；thirdparties 要 <c>societe.lire</c>。
+/// 映射只属于 Dolibarr 域，不进底座（AC-02）。
+/// </summary>
+internal static class DolibarrRights
+{
+    public static string? RequiredFlag(string actionKey) => actionKey switch
+    {
+        DolibarrActionSpecs.SupplierQueryKey => "societe.lire",
+        DolibarrActionSpecs.ProductQueryKey => "produit.lire",
+        DolibarrActionSpecs.OrderCreateKey => "fournisseur.commande.creer",
+        DolibarrActionSpecs.OrderValidateKey => "fournisseur.commande.creer",
+        DolibarrActionSpecs.OrderQueryKey => "fournisseur.commande.lire",
+        DolibarrActionSpecs.ReceptionQueryKey => "reception.lire",
+        DolibarrActionSpecs.ReceptionCreateKey => "reception.creer",
+        DolibarrActionSpecs.ReceptionValidateKey => "reception.creer",
+        _ => null,
+    };
 }
 
 /// <summary>

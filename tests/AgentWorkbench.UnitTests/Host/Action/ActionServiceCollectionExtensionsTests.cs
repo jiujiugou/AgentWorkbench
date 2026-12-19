@@ -1,4 +1,5 @@
 using AgentWorkbench.ActionGateway;
+using AgentWorkbench.Dolibarr;
 using AgentWorkbench.Gitea;
 using AgentWorkbench.Persistence;
 using AgentWorkbench.Persistence.ActionStore;
@@ -6,6 +7,7 @@ using AgentWorkbench.Ports;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Moq;
 using Xunit;
 using AgentWorkbench.Webapi.Action;
@@ -32,15 +34,18 @@ public sealed class ActionServiceCollectionExtensionsTests
             .AddInMemoryCollection(pairs.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value)))
             .Build();
 
-    private static ServiceProvider Provider(IConfiguration configuration, bool registerInvoker = true)
+    private static IServiceCollection Services(IConfiguration configuration, bool registerInvoker = true)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IHttpContextAccessor>(new NoHttpContext());
         if (registerInvoker)
             services.AddSingleton(Mock.Of<IToolInvoker>());
         services.AddNitroActions(configuration);
-        return services.BuildServiceProvider();
+        return services;
     }
+
+    private static ServiceProvider Provider(IConfiguration configuration, bool registerInvoker = true)
+        => Services(configuration, registerInvoker).BuildServiceProvider();
 
     private static IActionSet Set(IConfiguration configuration, bool registerInvoker = true)
         => Provider(configuration, registerInvoker).GetRequiredService<IActionSet>();
@@ -186,5 +191,44 @@ public sealed class ActionServiceCollectionExtensionsTests
         var service = provider.GetRequiredService<ActionRunService>();
         Assert.Same(service, provider.GetRequiredService<IActionRunSubmitter>());
         Assert.Same(service, provider.GetRequiredService<IActionRunAdmin>());
+    }
+
+    // ── Dolibarr 权限快照接线（remote 才启用；默认本地白名单不变）──────
+
+    [Fact]
+    public void Dolibarr_默认不注册权限快照与刷新任务()
+    {
+        var services = Services(Config(
+            ("Actions:ActionSet", "DolibarrActionSet"),
+            ("Actions:Dolibarr:BaseUrl", "http://127.0.0.1:8090"),
+            ("Actions:Dolibarr:ApiKey", "test-key")));
+
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(DolibarrPermissionSnapshot));
+        Assert.DoesNotContain(services, d =>
+            d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(DolibarrPermissionRefreshWorker));
+    }
+
+    [Fact]
+    public async Task Dolibarr_remote模式注册同一份快照与刷新任务且装进域()
+    {
+        var services = Services(Config(
+            ("Actions:ActionSet", "DolibarrActionSet"),
+            ("Actions:Dolibarr:BaseUrl", "http://127.0.0.1:8090"),
+            ("Actions:Dolibarr:ApiKey", "test-key"),
+            ("Actions:Dolibarr:Permissions:Mode", "remote"),
+            ("Actions:Dolibarr:Permissions:Subjects", "wang")));
+
+        Assert.Contains(services, d => d.ServiceType == typeof(DolibarrPermissionSnapshot));
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(DolibarrPermissionRefreshWorker));
+
+        await using var provider = services.BuildServiceProvider();
+        // 快照为空时远程模式必须拒绝——证明这个域用的是快照 PDP，不是本地白名单（wang 在白名单里）。
+        var set = provider.GetRequiredService<IActionSet>();
+        var decision = await set.Permissions.QueryAsync(
+            new PermissionQuery("wang", DolibarrActionSpecs.OrderCreateKey, DolibarrActionSpecs.OrderCreateKey),
+            default);
+        Assert.False(decision.Allow);
+        Assert.Equal(DolibarrPermissionPdp.SnapshotUnavailableReason, decision.Reason);
     }
 }
